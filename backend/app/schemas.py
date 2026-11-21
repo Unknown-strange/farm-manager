@@ -95,6 +95,28 @@ class EventUpdate(BaseModel):
         return self
 
 
+class PaymentRequest(BaseModel):
+    amount: Optional[Decimal] = Field(None, gt=0)
+    set_paid_amount: Optional[Decimal] = Field(None, ge=0)
+    payment_date: Optional[date] = None
+    note: Optional[str] = None
+    reapply_to_money: bool = False
+
+
+class DebtPaymentResponse(BaseModel):
+    id: int
+    event_id: Optional[int] = None
+    expense_id: Optional[int] = None
+    amount: Decimal
+    payment_date: date
+    note: Optional[str] = None
+    created_by: Optional[int] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class EventResponse(BaseModel):
     id: int
     user_id: int
@@ -104,6 +126,9 @@ class EventResponse(BaseModel):
     amount: Optional[Decimal] = None
     is_borrowed: bool = False
     paid: bool = True
+    amount_paid: Optional[Decimal] = None
+    amount_remaining: Optional[Decimal] = None
+    payment_status: Optional[str] = None
     paid_by: Optional[int] = None
     paid_at: Optional[datetime] = None
     exclude_from_stock: bool = False
@@ -115,8 +140,29 @@ class EventResponse(BaseModel):
     voided_at: Optional[datetime] = None
     idempotency_key: Optional[str] = None
     created_at: datetime
+    payments: List[DebtPaymentResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def compute_payment_fields(self):
+        if self.type != "sold" or self.amount is None:
+            return self
+        total = Decimal(str(self.amount))
+        if self.amount_paid is not None:
+            paid_amt = min(total, max(Decimal("0.00"), Decimal(str(self.amount_paid))))
+        else:
+            paid_amt = total if self.paid else Decimal("0.00")
+        rem_amt = max(Decimal("0.00"), total - paid_amt)
+        self.amount_paid = round(paid_amt, 2)
+        self.amount_remaining = round(rem_amt, 2)
+        if rem_amt <= Decimal("0.00") or self.paid:
+            self.payment_status = "paid"
+        elif paid_amt > Decimal("0.00"):
+            self.payment_status = "partial"
+        else:
+            self.payment_status = "unpaid"
+        return self
 
 
 # --- Expense Schemas ---
@@ -172,6 +218,9 @@ class ExpenseResponse(BaseModel):
     amount: Decimal
     is_borrowed: bool = False
     paid: bool = True
+    amount_paid: Optional[Decimal] = None
+    amount_remaining: Optional[Decimal] = None
+    payment_status: Optional[str] = None
     paid_by: Optional[int] = None
     paid_at: Optional[datetime] = None
     business_date: date
@@ -181,8 +230,27 @@ class ExpenseResponse(BaseModel):
     voided_by: Optional[int] = None
     voided_at: Optional[datetime] = None
     created_at: datetime
+    payments: List[DebtPaymentResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def compute_payment_fields(self):
+        total = Decimal(str(self.amount))
+        if self.amount_paid is not None:
+            paid_amt = min(total, max(Decimal("0.00"), Decimal(str(self.amount_paid))))
+        else:
+            paid_amt = total if self.paid else Decimal("0.00")
+        rem_amt = max(Decimal("0.00"), total - paid_amt)
+        self.amount_paid = round(paid_amt, 2)
+        self.amount_remaining = round(rem_amt, 2)
+        if rem_amt <= Decimal("0.00") or self.paid:
+            self.payment_status = "paid"
+        elif paid_amt > Decimal("0.00"):
+            self.payment_status = "partial"
+        else:
+            self.payment_status = "unpaid"
+        return self
 
 
 # --- Daily Closings Schemas ---
@@ -316,10 +384,31 @@ class PeriodExpenseItem(BaseModel):
     amount: Decimal
     is_borrowed: bool = False
     paid: bool = True
+    amount_paid: Optional[Decimal] = None
+    amount_remaining: Optional[Decimal] = None
+    payment_status: Optional[str] = None
     paid_by: Optional[int] = None
     paid_at: Optional[datetime] = None
     created_by_name: str
     created_at: datetime
+
+    @model_validator(mode="after")
+    def compute_payment_fields(self):
+        total = Decimal(str(self.amount))
+        if self.amount_paid is not None:
+            paid_amt = min(total, max(Decimal("0.00"), Decimal(str(self.amount_paid))))
+        else:
+            paid_amt = total if self.paid else Decimal("0.00")
+        rem_amt = max(Decimal("0.00"), total - paid_amt)
+        self.amount_paid = round(paid_amt, 2)
+        self.amount_remaining = round(rem_amt, 2)
+        if rem_amt <= Decimal("0.00") or self.paid:
+            self.payment_status = "paid"
+        elif paid_amt > Decimal("0.00"):
+            self.payment_status = "partial"
+        else:
+            self.payment_status = "unpaid"
+        return self
 
 
 class FinancialTransactionItem(BaseModel):

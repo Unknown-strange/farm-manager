@@ -8,9 +8,11 @@ import { TypeTag } from '@/components/TypeTag'
 import { Modal } from '@/components/Modal'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { CurrencyInput } from '@/components/CurrencyInput'
+import { PaymentModal, type PaymentModalTarget } from '@/components/PaymentModal'
 import { useToast } from '@/components/Toast'
 import { useCan } from '@/auth/useCan'
 import { expensesApi, type Expense, type ExpenseCategory } from '@/api/expenses'
+import type { PaymentPayload } from '@/api/events'
 import { formatMoney } from '@/lib/money'
 import { todayString, formatDate, formatTime } from '@/lib/dates'
 
@@ -45,6 +47,7 @@ export function Expenses() {
 
   // Void Dialog state
   const [voidingExpense, setVoidingExpense] = useState<Expense | null>(null)
+  const [paymentModalTarget, setPaymentModalTarget] = useState<PaymentModalTarget | null>(null)
 
   const { data: expenses = [], isLoading } = useQuery({
     queryKey: ['expenses', { date: selectedDate, category: selectedCategory }],
@@ -69,33 +72,36 @@ export function Expenses() {
 
   const activeExpenses = expenses.filter((e) => !e.voided)
 
+  const getExpPaid = (e: Expense) =>
+    e.amount_paid != null ? Number(e.amount_paid) : e.paid !== false ? Number(e.amount) : 0
+  const getExpUnpaid = (e: Expense) =>
+    e.paid === false ? Math.max(0, Number((Number(e.amount) - getExpPaid(e)).toFixed(2))) : 0
+
   const feedPaidTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'feed' && e.paid !== false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'feed')
+    .reduce((sum, e) => sum + getExpPaid(e), 0)
   const feedBorrowedTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'feed' && e.paid === false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'feed')
+    .reduce((sum, e) => sum + getExpUnpaid(e), 0)
   const feedTotal = feedPaidTotal + feedBorrowedTotal
 
   const cratesPaidTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'crates' && e.paid !== false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'crates')
+    .reduce((sum, e) => sum + getExpPaid(e), 0)
   const cratesBorrowedTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'crates' && e.paid === false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'crates')
+    .reduce((sum, e) => sum + getExpUnpaid(e), 0)
   const cratesTotal = cratesPaidTotal + cratesBorrowedTotal
 
   const otherPaidTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'other' && e.paid !== false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'other')
+    .reduce((sum, e) => sum + getExpPaid(e), 0)
   const otherBorrowedTotal = activeExpenses
-    .filter((e) => getNormCat(e) === 'other' && e.paid === false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+    .filter((e) => getNormCat(e) === 'other')
+    .reduce((sum, e) => sum + getExpUnpaid(e), 0)
   const otherTotal = otherPaidTotal + otherBorrowedTotal
 
-  const borrowedUnpaidTotal = activeExpenses
-    .filter((e) => e.paid === false)
-    .reduce((sum, e) => sum + Number(e.amount), 0)
+  const borrowedUnpaidTotal = activeExpenses.reduce((sum, e) => sum + getExpUnpaid(e), 0)
 
   const grandTotalSpent = feedPaidTotal + cratesPaidTotal + otherPaidTotal
   const grandTotalExpenses = feedTotal + cratesTotal + otherTotal
@@ -238,24 +244,32 @@ export function Expenses() {
   }
 
   const markPaidMutation = useMutation({
-    mutationFn: (id: number) => expensesApi.markPaid(id),
+    mutationFn: ({ id, payload }: { id: number; payload?: PaymentPayload }) =>
+      expensesApi.markPaid(id, payload),
     onSuccess: (updated) => {
+      const paidNow = Number(updated.amount_paid ?? updated.amount ?? 0)
+      const remNow = Number(updated.amount_remaining ?? 0)
       toast(
-        `Borrowed expense marked as Paid! ${formatMoney(Number(updated.amount))} deducted from Money We Have.`,
+        updated.paid
+          ? `Borrowed expense Paid in Full! ${formatMoney(paidNow)} deducted from Money We Have.`
+          : `Part payment recorded! Paid: ${formatMoney(paidNow)} · Remaining: ${formatMoney(remNow)}.`,
         'success',
       )
+      setPaymentModalTarget(null)
       queryClient.invalidateQueries({ queryKey: ['expenses'] })
       queryClient.invalidateQueries({ queryKey: ['summary'] })
       queryClient.invalidateQueries({ queryKey: ['period-summary'] })
       queryClient.invalidateQueries({ queryKey: ['daily-book'] })
+      queryClient.invalidateQueries({ queryKey: ['settings'] })
     },
-    onError: () => toast('Failed to mark borrowed expense as paid', 'error'),
+    onError: () => toast('Failed to record payment on borrowed expense', 'error'),
   })
 
   const markUnpaidMutation = useMutation({
     mutationFn: (id: number) => expensesApi.markUnpaid(id),
     onSuccess: () => {
       toast('Reverted borrowed expense to Unpaid.', 'info')
+      setPaymentModalTarget(null)
       queryClient.invalidateQueries({ queryKey: ['expenses'] })
       queryClient.invalidateQueries({ queryKey: ['summary'] })
       queryClient.invalidateQueries({ queryKey: ['period-summary'] })
@@ -263,6 +277,21 @@ export function Expenses() {
     },
     onError: () => toast('Failed to update borrowed expense status', 'error'),
   })
+
+  const openExpensePaymentModal = (exp: Expense) => {
+    const tot = Number(exp.amount ?? 0)
+    const paidAmt = getExpPaid(exp)
+    setPaymentModalTarget({
+      id: exp.id,
+      kind: 'expense',
+      title: exp.name,
+      subtitle: `${formatDate(exp.business_date)}${exp.quantity ? ` · ${exp.quantity}` : ''}`,
+      totalAmount: tot,
+      amountPaid: paidAmt,
+      paid: Boolean(exp.paid),
+      payments: exp.payments,
+    })
+  }
 
   const categoryChips: { label: string; value: ExpenseCategory | '' }[] = [
     { label: 'All Categories', value: '' },
@@ -424,7 +453,11 @@ export function Expenses() {
                         <td className="py-3.5 px-6 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
                             <TypeTag type={getNormCat(exp)} />
-                            {exp.paid === false ? (
+                            {exp.paid === false && getExpPaid(exp) > 0 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-warn-bg text-warn border border-warn/30">
+                                Paid in Bits ({formatMoney(getExpPaid(exp))} / {formatMoney(Number(exp.amount))})
+                              </span>
+                            ) : exp.paid === false ? (
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-warn-bg text-warn border border-warn/30">
                                 Borrowed (Unpaid)
                               </span>
@@ -446,6 +479,11 @@ export function Expenses() {
                         </td>
                         <td className="py-3.5 px-6 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
                           {formatMoney(Number(exp.amount))}
+                          {exp.paid === false && getExpPaid(exp) > 0 && (
+                            <span className="block text-[11px] font-normal text-warn">
+                              Left: {formatMoney(getExpUnpaid(exp))}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-6 text-right whitespace-nowrap">
                           {exp.voided ? (
@@ -454,21 +492,28 @@ export function Expenses() {
                             <div className="inline-flex items-center gap-3">
                               {canEdit && exp.paid === false && (
                                 <button
-                                  onClick={() => markPaidMutation.mutate(exp.id)}
-                                  disabled={markPaidMutation.isPending}
+                                  onClick={() => openExpensePaymentModal(exp)}
                                   className="text-xs font-semibold text-success hover:underline inline-flex items-center gap-1"
                                 >
-                                  Mark as Paid
+                                  Pay / In Bits
                                 </button>
                               )}
                               {canEdit && exp.paid === true && (exp.is_borrowed || exp.category === 'borrowed') && (
-                                <button
-                                  onClick={() => markUnpaidMutation.mutate(exp.id)}
-                                  disabled={markUnpaidMutation.isPending}
-                                  className="text-xs font-semibold text-warn hover:underline inline-flex items-center gap-1"
-                                >
-                                  Revert Unpaid
-                                </button>
+                                <>
+                                  <button
+                                    onClick={() => openExpensePaymentModal(exp)}
+                                    className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-1"
+                                  >
+                                    Adjust / Fix
+                                  </button>
+                                  <button
+                                    onClick={() => markUnpaidMutation.mutate(exp.id)}
+                                    disabled={markUnpaidMutation.isPending}
+                                    className="text-xs font-semibold text-warn hover:underline inline-flex items-center gap-1"
+                                  >
+                                    Revert Unpaid
+                                  </button>
+                                </>
                               )}
                               {canEdit && (
                                 <button
@@ -731,6 +776,18 @@ export function Expenses() {
         message="Void this expense? It will remain visible as voided and will be excluded from daily expense totals."
         confirmLabel="Void Expense"
         isLoading={voidMutation.isPending}
+      />
+
+      <PaymentModal
+        target={paymentModalTarget}
+        onClose={() => setPaymentModalTarget(null)}
+        onSubmitPayment={(id, _kind, payload) => {
+          markPaidMutation.mutate({ id, payload })
+        }}
+        onMarkUnpaid={(id) => {
+          markUnpaidMutation.mutate(id)
+        }}
+        isLoading={markPaidMutation.isPending || markUnpaidMutation.isPending}
       />
     </>
   )

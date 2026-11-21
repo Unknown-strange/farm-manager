@@ -91,6 +91,9 @@ export interface PeriodExpenseItem {
   amount: string | number
   is_borrowed?: boolean
   paid?: boolean
+  amount_paid?: string | number | null
+  amount_remaining?: string | number | null
+  payment_status?: 'paid' | 'partial' | 'unpaid' | null
   paid_by?: number | null
   paid_at?: string | null
   created_by_name: string

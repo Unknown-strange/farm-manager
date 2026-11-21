@@ -21,6 +21,7 @@ import { DatePicker } from '@/components/DatePicker'
 import { StatCard } from '@/components/StatCard'
 import { summaryApi } from '@/api/summary'
 import { settingsApi } from '@/api/settings'
+import { expensesApi } from '@/api/expenses'
 import { formatEggs } from '@/lib/eggs'
 import { formatMoney } from '@/lib/money'
 import { todayString, formatDate, isPastEightPM } from '@/lib/dates'
@@ -57,6 +58,11 @@ export function Dashboard() {
   const { data: book, isLoading } = useQuery({
     queryKey: ['summary', selectedDate],
     queryFn: () => summaryApi.getDailyBook(selectedDate),
+  })
+
+  const { data: dayExpenses = [] } = useQuery({
+    queryKey: ['expenses', { date: selectedDate }],
+    queryFn: () => expensesApi.getExpenses({ date: selectedDate }),
   })
 
   const showShiftBanner =
@@ -181,9 +187,13 @@ export function Dashboard() {
                   variant="success"
                 />
                 <StatCard
-                  label="Total spent"
+                  label="Total Spent / Expenses"
                   value={formatMoney(Number(book.total_expenses))}
-                  helper="Paid feed, crates & other"
+                  helper={
+                    Number(book.total_expenses) > 0
+                      ? `Feed: ${formatMoney(Number(book.feed))} · Crates: ${formatMoney(Number(book.crates ?? 0))} · Other: ${formatMoney(Number(book.other))}`
+                      : 'Feed, crates & other expenses today'
+                  }
                   icon={<Wallet size={20} />}
                   variant="danger"
                 />
@@ -347,7 +357,14 @@ export function Dashboard() {
                     )}
 
                     <div className="px-6 py-3.5 flex items-center justify-between text-body-default">
-                      <span className="text-ink font-medium">Total spent (Paid)</span>
+                      <div>
+                        <span className="text-ink font-medium">Total Expenses / Spent</span>
+                        <span className="block text-helper-xs text-muted">
+                          {Number(book.cash_spent ?? 0) > 0 && Number(book.borrowed_expenses_unpaid ?? 0) > 0
+                            ? `Cash: ${formatMoney(Number(book.cash_spent))} · Credit: ${formatMoney(Number(book.borrowed_expenses_unpaid))}`
+                            : 'All operational costs incurred today'}
+                        </span>
+                      </div>
                       <span className="font-semibold text-danger tabular-nums">
                         - {formatMoney(Number(book.total_expenses))}
                       </span>
@@ -432,6 +449,69 @@ export function Dashboard() {
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Today's Expenses / Spent Breakdown */}
+                  <div className="card overflow-hidden">
+                    <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+                      <div>
+                        <h3 className="text-title-section text-ink">Today's Expenses / Spent</h3>
+                        <p className="text-helper-xs text-muted">
+                          {formatMoney(Number(book.total_expenses))} total on {formatDate(selectedDate)}
+                        </p>
+                      </div>
+                      <Link
+                        to={`/expenses?date=${selectedDate}`}
+                        className="text-xs font-semibold text-brand hover:underline"
+                      >
+                        All expenses →
+                      </Link>
+                    </div>
+
+                    {dayExpenses.filter((e) => !e.voided).length === 0 ? (
+                      <div className="p-6 text-center text-muted text-sm space-y-2">
+                        <p>No expenses recorded on {formatDate(selectedDate)}.</p>
+                        <Link
+                          to="/expense"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand hover:underline"
+                        >
+                          <Plus size={14} />
+                          Add today's expense
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border">
+                        {dayExpenses
+                          .filter((e) => !e.voided)
+                          .map((e) => (
+                            <div
+                              key={e.id}
+                              className="px-5 py-3 flex items-center justify-between hover:bg-canvas/50 transition-colors"
+                            >
+                              <div>
+                                <p className="text-body-medium text-ink font-medium">{e.name}</p>
+                                <p className="text-helper-xs text-muted flex items-center gap-1.5">
+                                  <span className="capitalize">{e.category}</span>
+                                  {e.quantity && <span>· {e.quantity}</span>}
+                                  {e.paid === false ? (
+                                    <span className="text-warn font-semibold">(On Credit)</span>
+                                  ) : (
+                                    <span className="text-success font-semibold">(Paid)</span>
+                                  )}
+                                </p>
+                              </div>
+                              <div className="text-right">
+                                <p className="text-body-medium text-danger font-semibold tabular-nums">
+                                  - {formatMoney(Number(e.amount))}
+                                </p>
+                                <span className="text-helper-xs text-muted">
+                                  {e.created_by_name || 'Staff'}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
                       </div>
                     )}
                   </div>

@@ -961,4 +961,126 @@ def test_crates_and_borrowed_expenses_lifecycle_and_cash_flow(client, admin_head
     assert float(ps3["borrowed_expenses_unpaid"]) == 400.00
 
 
+def test_partial_payments_in_bits_for_sales_and_expenses_and_locked_days(client, admin_headers, db_session):
+    """Verifies that:
+    1. Borrowed sales can be paid in bits (partial payments), adding each bit immediately to Money We Have.
+    2. Borrowed expenses can be paid in bits, subtracting each bit immediately from Money We Have.
+    3. Locked days do NOT cancel out borrowed sale or borrowed expense payments.
+    4. Old/unseeded rows with amount_paid=None (NULL) work safely and existing paid items can reapply deductions."""
+    from app.models import EggEvent, Expense
+
+    d = "2026-11-15"
+    client.patch(
+        "/settings",
+        json={"beginning_money": 1000.00, "beginning_eggs": 500},
+        headers=admin_headers,
+    )
+
+    # Create a borrowed sale of GH₵ 300.00 and a borrowed expense of GH₵ 500.00 on day d
+    sale_res = client.post(
+        "/events",
+        json={"type": "sold", "eggs": 60, "amount": 300.00, "is_borrowed": True, "business_date": d, "note": "Kofi Credit"},
+        headers=admin_headers,
+    )
+    assert sale_res.status_code == 201
+    sale_id = sale_res.json()["id"]
+    assert sale_res.json()["paid"] is False
+    assert float(sale_res.json()["amount_paid"]) == 0.00
+    assert float(sale_res.json()["amount_remaining"]) == 300.00
+    assert sale_res.json()["payment_status"] == "unpaid"
+
+    exp_res = client.post(
+        "/expenses",
+        json={"category": "feed", "name": "Credit Feed", "quantity": "5 bags", "amount": 500.00, "is_borrowed": True, "business_date": d},
+        headers=admin_headers,
+    )
+    assert exp_res.status_code == 201
+    exp_id = exp_res.json()["id"]
+
+    # Simulate an old/unseeded database row by setting amount_paid = None (NULL) directly in DB
+    ev_obj = db_session.get(EggEvent, sale_id)
+    exp_obj = db_session.get(Expense, exp_id)
+    ev_obj.amount_paid = None
+    exp_obj.amount_paid = None
+    db_session.commit()
+
+    # Also lock day d (simulating the exact scenario where BeginningEntry auto-filled actual_revenue=0, actual_expenses=500)
+    lock_res = client.post(
+        f"/closings/{d}",
+        json={"counted_eggs": 440, "actual_revenue": 0.00, "actual_expenses": 500.00, "actual_sold_eggs": 60},
+        headers=admin_headers,
+    )
+    assert lock_res.status_code == 200
+
+    # Before any payments: Money We Have must still be 1000.00 (unpaid borrowed items NOT added or deducted)
+    ps0 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
+    assert float(ps0["money_left_present"]) == 1000.00
+    assert float(ps0["borrowed_unpaid_amount"]) == 300.00
+    assert float(ps0["borrowed_expenses_unpaid"]) == 500.00
+
+    # 1. Customer pays first bit of GH₵ 100.00 out of 300.00
+    pay_sale_bit1 = client.post(
+        f"/events/{sale_id}/pay",
+        json={"amount": 100.00, "note": "First installment"},
+        headers=admin_headers,
+    )
+    assert pay_sale_bit1.status_code == 200
+    s_data1 = pay_sale_bit1.json()
+    assert s_data1["paid"] is False
+    assert s_data1["payment_status"] == "partial"
+    assert float(s_data1["amount_paid"]) == 100.00
+    assert float(s_data1["amount_remaining"]) == 200.00
+    assert len(s_data1["payments"]) == 1
+
+    ps1 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
+    assert float(ps1["money_left_present"]) == 1100.00  # 1000 + 100
+    assert float(ps1["borrowed_unpaid_amount"]) == 200.00  # 300 - 100
+
+    # 2. Farm pays first bit of GH₵ 200.00 out of 500.00 borrowed expense
+    pay_exp_bit1 = client.post(
+        f"/expenses/{exp_id}/pay",
+        json={"amount": 200.00, "note": "Part payment 1"},
+        headers=admin_headers,
+    )
+    assert pay_exp_bit1.status_code == 200
+    e_data1 = pay_exp_bit1.json()
+    assert e_data1["paid"] is False
+    assert e_data1["payment_status"] == "partial"
+    assert float(e_data1["amount_paid"]) == 200.00
+    assert float(e_data1["amount_remaining"]) == 300.00
+
+    ps2 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
+    assert float(ps2["money_left_present"]) == 900.00  # 1100 - 200 = 900!
+    assert float(ps2["borrowed_expenses_unpaid"]) == 300.00  # 500 - 200
+    assert float(ps2["borrowed_expenses_paid"]) == 200.00
+
+    # 3. Farm pays remaining GH₵ 300.00 on borrowed expense
+    pay_exp_bit2 = client.post(f"/expenses/{exp_id}/pay", headers=admin_headers)
+    assert pay_exp_bit2.status_code == 200
+    assert pay_exp_bit2.json()["paid"] is True
+    assert pay_exp_bit2.json()["payment_status"] == "paid"
+    assert float(pay_exp_bit2.json()["amount_paid"]) == 500.00
+    assert float(pay_exp_bit2.json()["amount_remaining"]) == 0.00
+
+    ps3 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
+    assert float(ps3["money_left_present"]) == 600.00  # 900 - 300 = 600!
+    assert float(ps3["borrowed_expenses_unpaid"]) == 0.00
+
+    # 4. Adjust an already-paid expense back to partially paid (set_paid_amount = 150.00)
+    adj_res = client.post(
+        f"/expenses/{exp_id}/pay",
+        json={"set_paid_amount": 150.00, "note": "Corrected to 150 paid"},
+        headers=admin_headers,
+    )
+    assert adj_res.status_code == 200
+    assert adj_res.json()["paid"] is False
+    assert adj_res.json()["payment_status"] == "partial"
+    assert float(adj_res.json()["amount_paid"]) == 150.00
+    assert float(adj_res.json()["amount_remaining"]) == 350.00
+
+    ps4 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
+    assert float(ps4["money_left_present"]) == 950.00  # 1000 + 100 (sale bit) - 150 (expense bit) = 950.00
+
+
+
 

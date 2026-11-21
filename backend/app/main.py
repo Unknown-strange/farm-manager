@@ -48,6 +48,8 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN paid_at TIMESTAMP WITH TIME ZONE"))
                 if "exclude_from_stock" not in cols:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN exclude_from_stock BOOLEAN NOT NULL DEFAULT FALSE"))
+                if "amount_paid" not in cols:
+                    conn.execute(text("ALTER TABLE egg_events ADD COLUMN amount_paid NUMERIC(12, 2) NULL"))
         if "users" in table_names:
             u_cols = {c["name"] for c in insp.get_columns("users")}
             with engine.begin() as conn:
@@ -86,6 +88,8 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN paid_by BIGINT"))
                 if "paid_at" not in e_cols:
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN paid_at TIMESTAMP WITH TIME ZONE"))
+                if "amount_paid" not in e_cols:
+                    conn.execute(text("ALTER TABLE expenses ADD COLUMN amount_paid NUMERIC(12, 2) NULL"))
             try:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE expenses DROP CONSTRAINT IF EXISTS check_expense_category"))
@@ -131,6 +135,12 @@ def _auto_initialize_database() -> None:
                     text(
                         "UPDATE expenses SET category = 'other', is_borrowed = TRUE "
                         "WHERE category = 'borrowed'"
+                    )
+                )
+                # Ensure any expense that is currently unpaid is marked as is_borrowed = TRUE
+                db.execute(
+                    text(
+                        "UPDATE expenses SET is_borrowed = TRUE WHERE paid = FALSE AND is_borrowed = FALSE"
                     )
                 )
                 db.commit()

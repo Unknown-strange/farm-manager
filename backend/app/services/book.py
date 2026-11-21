@@ -8,7 +8,48 @@ from fastapi import HTTPException, status
 from sqlalchemy import and_, case, func, not_, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import DailyClosing, EggEvent, Expense, Setting, User
+from app.models import DailyClosing, DebtPayment, EggEvent, Expense, Setting, User
+
+
+def _event_paid_amount_expr():
+    """Effective paid cash amount for a sold EggEvent (NULL-safe for legacy rows and partial payments)."""
+    return case(
+        (EggEvent.type != "sold", Decimal("0.00")),
+        (EggEvent.amount_paid.isnot(None), EggEvent.amount_paid),
+        (EggEvent.paid.is_(True), func.coalesce(EggEvent.amount, 0)),
+        else_=Decimal("0.00"),
+    )
+
+
+def _event_unpaid_amount_expr():
+    """Remaining unpaid balance for a borrowed sold EggEvent."""
+    return case(
+        (
+            and_(EggEvent.type == "sold", EggEvent.is_borrowed.is_(True), EggEvent.paid.is_(False)),
+            func.coalesce(EggEvent.amount, 0) - func.coalesce(EggEvent.amount_paid, 0),
+        ),
+        else_=Decimal("0.00"),
+    )
+
+
+def _expense_paid_amount_expr():
+    """Effective paid cash amount for an Expense (NULL-safe for legacy rows and partial payments)."""
+    return case(
+        (Expense.amount_paid.isnot(None), Expense.amount_paid),
+        (Expense.paid.is_(True), Expense.amount),
+        else_=Decimal("0.00"),
+    )
+
+
+def _expense_unpaid_amount_expr():
+    """Remaining unpaid balance for a borrowed Expense."""
+    return case(
+        (
+            Expense.paid.is_(False),
+            Expense.amount - func.coalesce(Expense.amount_paid, 0),
+        ),
+        else_=Decimal("0.00"),
+    )
 
 
 def get_first_opening_override(db: Session) -> int:
@@ -26,30 +67,51 @@ def get_beginning_money(db: Session) -> Decimal:
 # --- Recorded (raw ledger) figures for a single date ---
 
 def recorded_paid_revenue_on(db: Session, target_date: date) -> Decimal:
-    """Sum of paid sale amounts recorded on target_date (excluding voided)."""
+    """Sum of non-borrowed paid sale amounts recorded on target_date (excluding voided)."""
     val = db.scalar(
         select(
             func.coalesce(
-                func.sum(
-                    case(
-                        (and_(EggEvent.type == "sold", EggEvent.paid.is_(True)), EggEvent.amount),
-                        else_=0,
-                    )
-                ),
+                func.sum(_event_paid_amount_expr()),
                 0,
             )
-        ).where(EggEvent.business_date == target_date, EggEvent.voided.is_(False))
+        ).where(
+            EggEvent.business_date == target_date,
+            EggEvent.voided.is_(False),
+            EggEvent.is_borrowed.is_(False),
+        )
     ) or 0
     return Decimal(str(val))
 
 
 def recorded_expenses_on(db: Session, target_date: date) -> Decimal:
-    """Sum of non-voided PAID expense amounts recorded on target_date."""
+    """Sum of non-voided non-borrowed paid expense amounts recorded on target_date."""
+    val = db.scalar(
+        select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
+            Expense.business_date == target_date,
+            Expense.voided.is_(False),
+            Expense.is_borrowed.is_(False),
+        )
+    ) or 0
+    return Decimal(str(val))
+
+
+def total_incurred_expenses_on(db: Session, target_date: date) -> Decimal:
+    """Sum of all non-voided expenses (paid + borrowed) on target_date."""
     val = db.scalar(
         select(func.coalesce(func.sum(Expense.amount), 0)).where(
             Expense.business_date == target_date,
             Expense.voided.is_(False),
-            Expense.paid.is_(True),
+        )
+    ) or 0
+    return Decimal(str(val))
+
+
+def total_paid_revenue_with_borrowed_on(db: Session, target_date: date) -> Decimal:
+    """Sum of all paid sale amounts (cash + paid borrowed) on target_date."""
+    val = db.scalar(
+        select(func.coalesce(func.sum(_event_paid_amount_expr()), 0)).where(
+            EggEvent.business_date == target_date,
+            EggEvent.voided.is_(False),
         )
     ) or 0
     return Decimal(str(val))
@@ -93,25 +155,30 @@ def get_reconciliation_adjustments(
     sold_adj = 0
     for c in db.scalars(stmt).all():
         if c.actual_revenue is not None:
-            revenue_adj += Decimal(str(c.actual_revenue)) - recorded_paid_revenue_on(db, c.business_date)
+            act_rev = Decimal(str(c.actual_revenue))
+            non_borrowed_rev = recorded_paid_revenue_on(db, c.business_date)
+            all_paid_rev = total_paid_revenue_with_borrowed_on(db, c.business_date)
+            # If actual_revenue was simply auto-filled with the day's recorded revenue, no manual override occurred
+            if act_rev != non_borrowed_rev and act_rev != all_paid_rev:
+                revenue_adj += act_rev - non_borrowed_rev
         if c.actual_expenses is not None:
-            expense_adj += Decimal(str(c.actual_expenses)) - recorded_expenses_on(db, c.business_date)
+            act_exp = Decimal(str(c.actual_expenses))
+            non_borrowed_exp = recorded_expenses_on(db, c.business_date)
+            all_incurred_exp = total_incurred_expenses_on(db, c.business_date)
+            # If actual_expenses was auto-filled with total_expenses (including borrowed expenses), do not pre-deduct borrowed expenses
+            if act_exp != non_borrowed_exp and act_exp != all_incurred_exp:
+                expense_adj += act_exp - non_borrowed_exp
         if c.actual_sold_eggs is not None:
             sold_adj += int(c.actual_sold_eggs) - recorded_sold_eggs_on(db, c.business_date)
     return revenue_adj, expense_adj, sold_adj
 
 
 def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = None) -> Decimal:
-    """Calculates all-time paid sales revenue minus all-time non-voided expenses (excluding beginning_money),
+    """Calculates all-time paid sales revenue minus all-time non-voided paid expenses (excluding beginning_money),
     corrected by reconciled actual figures on locked days, optionally restricted to dates <= up_to_date."""
     sales_stmt = select(
         func.coalesce(
-            func.sum(
-                case(
-                    (and_(EggEvent.type == "sold", EggEvent.paid.is_(True)), EggEvent.amount),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_paid_amount_expr()),
             0,
         )
     ).where(EggEvent.voided.is_(False))
@@ -119,9 +186,8 @@ def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = N
         sales_stmt = sales_stmt.where(EggEvent.business_date <= up_to_date)
     paid_sales = db.scalar(sales_stmt) or 0
 
-    exp_stmt = select(func.coalesce(func.sum(Expense.amount), 0)).where(
+    exp_stmt = select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
         Expense.voided.is_(False),
-        Expense.paid.is_(True),
     )
     if up_to_date is not None:
         exp_stmt = exp_stmt.where(Expense.business_date <= up_to_date)
@@ -286,28 +352,11 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
             0,
         ).label("sold"),
         func.coalesce(
-            func.sum(
-                case(
-                    (and_(EggEvent.type == "sold", EggEvent.paid.is_(True)), EggEvent.amount),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_paid_amount_expr()),
             0,
         ).label("revenue"),
         func.coalesce(
-            func.sum(
-                case(
-                    (
-                        and_(
-                            EggEvent.type == "sold",
-                            EggEvent.is_borrowed.is_(True),
-                            EggEvent.paid.is_(False),
-                        ),
-                        EggEvent.amount,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_unpaid_amount_expr()),
             0,
         ).label("borrowed_amount"),
     ).where(
@@ -341,14 +390,14 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
     )
 
     # Expenses aggregates for target_date:
-    # Feed and Crates include ALL purchases (paid + borrowed). Cash spent only deducts paid.
+    # Feed and Crates include ALL purchases (paid + borrowed). Cash spent only deducts paid portion.
     expenses_stmt = select(
-        func.coalesce(func.sum(case((and_(is_feed, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("feed_paid"),
-        func.coalesce(func.sum(case((and_(is_feed, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("feed_borrowed"),
-        func.coalesce(func.sum(case((and_(is_crates, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("crates_paid"),
-        func.coalesce(func.sum(case((and_(is_crates, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("crates_borrowed"),
-        func.coalesce(func.sum(case((and_(is_other, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("other_paid"),
-        func.coalesce(func.sum(case((and_(is_other, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("other_borrowed"),
+        func.coalesce(func.sum(case((is_feed, _expense_paid_amount_expr()), else_=0)), 0).label("feed_paid"),
+        func.coalesce(func.sum(case((is_feed, _expense_unpaid_amount_expr()), else_=0)), 0).label("feed_borrowed"),
+        func.coalesce(func.sum(case((is_crates, _expense_paid_amount_expr()), else_=0)), 0).label("crates_paid"),
+        func.coalesce(func.sum(case((is_crates, _expense_unpaid_amount_expr()), else_=0)), 0).label("crates_borrowed"),
+        func.coalesce(func.sum(case((is_other, _expense_paid_amount_expr()), else_=0)), 0).label("other_paid"),
+        func.coalesce(func.sum(case((is_other, _expense_unpaid_amount_expr()), else_=0)), 0).label("other_borrowed"),
     ).where(
         Expense.business_date == target_date,
         Expense.voided.is_(False),
@@ -372,11 +421,10 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
     borrowed_expenses_paid = Decimal(
         str(
             db.scalar(
-                select(func.coalesce(func.sum(Expense.amount), 0)).where(
+                select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
                     Expense.business_date == target_date,
                     Expense.voided.is_(False),
                     Expense.is_borrowed.is_(True),
-                    Expense.paid.is_(True),
                 )
             )
             or 0
@@ -386,9 +434,8 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
     unpaid_borrowed_expenses_all_time = Decimal(
         str(
             db.scalar(
-                select(func.coalesce(func.sum(Expense.amount), 0)).where(
+                select(func.coalesce(func.sum(_expense_unpaid_amount_expr()), 0)).where(
                     Expense.voided.is_(False),
-                    Expense.paid.is_(False),
                 )
             )
             or 0
@@ -396,7 +443,7 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
     )
 
     closing = opening + gotten - sold
-    net_margin = revenue - total_expenses
+    net_margin = revenue - cash_spent
     projected_net_margin = total_sales_amount - total_expenses
 
     # Check daily closing status and reconciliation overrides
@@ -421,6 +468,7 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
         if closing_record.actual_expenses is not None:
             actual_expenses = closing_record.actual_expenses
             total_expenses = actual_expenses
+            cash_spent = actual_expenses
             reconciled = True
         if closing_record.actual_sold_eggs is not None:
             actual_sold_eggs = closing_record.actual_sold_eggs
@@ -428,7 +476,7 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
             reconciled = True
 
         total_sales_amount = revenue + borrowed_amount
-        net_margin = revenue - total_expenses
+        net_margin = revenue - cash_spent
         projected_net_margin = total_sales_amount - total_expenses
 
     # Aggregates by worker
@@ -437,28 +485,11 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
         User.name.label("user_name"),
         func.coalesce(func.sum(case((EggEvent.type == "sold", EggEvent.eggs), else_=0)), 0).label("sold_eggs"),
         func.coalesce(
-            func.sum(
-                case(
-                    (and_(EggEvent.type == "sold", EggEvent.paid.is_(True)), EggEvent.amount),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_paid_amount_expr()),
             0,
         ).label("sold_amount"),
         func.coalesce(
-            func.sum(
-                case(
-                    (
-                        and_(
-                            EggEvent.type == "sold",
-                            EggEvent.is_borrowed.is_(True),
-                            EggEvent.paid.is_(False),
-                        ),
-                        EggEvent.amount,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_unpaid_amount_expr()),
             0,
         ).label("borrowed_amount"),
     ).join(User, EggEvent.user_id == User.id).where(
@@ -574,28 +605,11 @@ def calculate_period_summary(
             0,
         ).label("sold_eggs"),
         func.coalesce(
-            func.sum(
-                case(
-                    (and_(EggEvent.type == "sold", EggEvent.paid.is_(True)), EggEvent.amount),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_paid_amount_expr()),
             0,
         ).label("cash_revenue"),
         func.coalesce(
-            func.sum(
-                case(
-                    (
-                        and_(
-                            EggEvent.type == "sold",
-                            EggEvent.is_borrowed.is_(True),
-                            EggEvent.paid.is_(False),
-                        ),
-                        EggEvent.amount,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.sum(_event_unpaid_amount_expr()),
             0,
         ).label("borrowed_unpaid_amount"),
         func.coalesce(
@@ -605,9 +619,8 @@ def calculate_period_summary(
                         and_(
                             EggEvent.type == "sold",
                             EggEvent.is_borrowed.is_(True),
-                            EggEvent.paid.is_(True),
                         ),
-                        EggEvent.amount,
+                        _event_paid_amount_expr(),
                     ),
                     else_=0,
                 )
@@ -647,12 +660,12 @@ def calculate_period_summary(
     )
 
     expenses_stmt = select(
-        func.coalesce(func.sum(case((and_(is_feed, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("feed_paid"),
-        func.coalesce(func.sum(case((and_(is_feed, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("feed_borrowed"),
-        func.coalesce(func.sum(case((and_(is_crates, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("crates_paid"),
-        func.coalesce(func.sum(case((and_(is_crates, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("crates_borrowed"),
-        func.coalesce(func.sum(case((and_(is_other, Expense.paid.is_(True)), Expense.amount), else_=0)), 0).label("other_paid"),
-        func.coalesce(func.sum(case((and_(is_other, Expense.paid.is_(False)), Expense.amount), else_=0)), 0).label("other_borrowed"),
+        func.coalesce(func.sum(case((is_feed, _expense_paid_amount_expr()), else_=0)), 0).label("feed_paid"),
+        func.coalesce(func.sum(case((is_feed, _expense_unpaid_amount_expr()), else_=0)), 0).label("feed_borrowed"),
+        func.coalesce(func.sum(case((is_crates, _expense_paid_amount_expr()), else_=0)), 0).label("crates_paid"),
+        func.coalesce(func.sum(case((is_crates, _expense_unpaid_amount_expr()), else_=0)), 0).label("crates_borrowed"),
+        func.coalesce(func.sum(case((is_other, _expense_paid_amount_expr()), else_=0)), 0).label("other_paid"),
+        func.coalesce(func.sum(case((is_other, _expense_unpaid_amount_expr()), else_=0)), 0).label("other_borrowed"),
     ).where(
         Expense.business_date >= start_date,
         Expense.business_date <= end_date,
@@ -677,12 +690,11 @@ def calculate_period_summary(
     borrowed_expenses_paid = Decimal(
         str(
             db.scalar(
-                select(func.coalesce(func.sum(Expense.amount), 0)).where(
+                select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
                     Expense.business_date >= start_date,
                     Expense.business_date <= end_date,
                     Expense.voided.is_(False),
                     Expense.is_borrowed.is_(True),
-                    Expense.paid.is_(True),
                 )
             )
             or 0
@@ -692,9 +704,8 @@ def calculate_period_summary(
     unpaid_borrowed_expenses_all_time = Decimal(
         str(
             db.scalar(
-                select(func.coalesce(func.sum(Expense.amount), 0)).where(
+                select(func.coalesce(func.sum(_expense_unpaid_amount_expr()), 0)).where(
                     Expense.voided.is_(False),
-                    Expense.paid.is_(False),
                 )
             )
             or 0
@@ -707,6 +718,7 @@ def calculate_period_summary(
     revenue_adj, expense_adj, _sold_adj = get_reconciliation_adjustments(db, start_date, end_date)
     cash_revenue = cash_revenue + revenue_adj
     total_expenses = total_expenses + expense_adj
+    cash_spent = cash_spent + expense_adj
 
     closing_eggs = calculate_closing_stock(db, end_date)
     stock_adjustment_eggs = closing_eggs - (opening_eggs + gotten_eggs - sold_eggs)
@@ -726,28 +738,80 @@ def calculate_period_summary(
     )
     borrowed_rows = db.execute(borrowed_stmt).all()
 
+    def _event_unpaid_val(ev: EggEvent) -> Decimal:
+        if ev.paid:
+            return Decimal("0.00")
+        tot = Decimal(str(ev.amount or 0))
+        paid_so_far = Decimal(str(ev.amount_paid)) if ev.amount_paid is not None else Decimal("0.00")
+        return max(Decimal("0.00"), tot - paid_so_far)
+
+    def _event_paid_val(ev: EggEvent) -> Decimal:
+        tot = Decimal(str(ev.amount or 0))
+        if ev.amount_paid is not None:
+            return min(tot, max(Decimal("0.00"), Decimal(str(ev.amount_paid))))
+        return tot if ev.paid else Decimal("0.00")
+
+    def _expense_unpaid_val(exp: Expense) -> Decimal:
+        if exp.paid:
+            return Decimal("0.00")
+        tot = Decimal(str(exp.amount or 0))
+        paid_so_far = Decimal(str(exp.amount_paid)) if exp.amount_paid is not None else Decimal("0.00")
+        return max(Decimal("0.00"), tot - paid_so_far)
+
+    def _expense_paid_val(exp: Expense) -> Decimal:
+        tot = Decimal(str(exp.amount or 0))
+        if exp.amount_paid is not None:
+            return min(tot, max(Decimal("0.00"), Decimal(str(exp.amount_paid))))
+        return tot if exp.paid else Decimal("0.00")
+
     # Unpaid borrowed amount for the period (matches the unpaid rows shown in borrowed_sales)
     borrowed_unpaid_amount = sum(
-        (Decimal(str(r.EggEvent.amount or 0)) for r in borrowed_rows if not r.EggEvent.paid),
+        (_event_unpaid_val(r.EggEvent) for r in borrowed_rows),
         Decimal("0.00"),
     )
     total_sales_amount = cash_revenue + borrowed_unpaid_amount
 
     # All open (unpaid) credit regardless of period, so admin is reminded of older debt
     unpaid_borrowed_all_time = Decimal(str(db.scalar(
-        select(func.coalesce(func.sum(EggEvent.amount), 0)).where(
+        select(func.coalesce(func.sum(_event_unpaid_amount_expr()), 0)).where(
             EggEvent.type == "sold",
             EggEvent.is_borrowed.is_(True),
             EggEvent.paid.is_(False),
             EggEvent.voided.is_(False),
         )
     ) or 0))
-    unpaid_borrowed_outside_period = unpaid_borrowed_all_time - borrowed_unpaid_amount
+    unpaid_borrowed_outside_period = max(Decimal("0.00"), unpaid_borrowed_all_time - borrowed_unpaid_amount)
 
     # Money on hand at the end of the selected period
     # (beginning_money + paid sales - expenses for all dates up to end_date)
     money_left_present = beginning_money + calculate_all_time_net_cash_flow(db, up_to_date=end_date)
     money_left_with_borrowed = money_left_present + borrowed_unpaid_amount
+
+    # Load payments map for borrowed events and expenses
+    borrowed_event_ids = [r.EggEvent.id for r in borrowed_rows]
+    event_payments_map: Dict[int, List[Dict[str, Any]]] = {}
+    if borrowed_event_ids:
+        ep_rows = db.execute(
+            select(DebtPayment, User.name.label("creator_name"))
+            .outerjoin(User, DebtPayment.created_by == User.id)
+            .where(DebtPayment.event_id.in_(borrowed_event_ids))
+            .order_by(DebtPayment.created_at.desc(), DebtPayment.id.desc())
+        ).all()
+        for p in ep_rows:
+            eid = p.DebtPayment.event_id
+            if eid is not None:
+                event_payments_map.setdefault(eid, []).append({
+                    "id": p.DebtPayment.id,
+                    "event_id": p.DebtPayment.event_id,
+                    "expense_id": p.DebtPayment.expense_id,
+                    "amount": p.DebtPayment.amount,
+                    "payment_date": p.DebtPayment.payment_date,
+                    "note": p.DebtPayment.note,
+                    "created_by": p.DebtPayment.created_by,
+                    "created_by_name": p.creator_name,
+                    "created_at": p.DebtPayment.created_at,
+                })
+
     borrowed_sales = [
         {
             "id": r.EggEvent.id,
@@ -758,6 +822,7 @@ def calculate_period_summary(
             "amount": r.EggEvent.amount,
             "is_borrowed": r.EggEvent.is_borrowed,
             "paid": r.EggEvent.paid,
+            "amount_paid": r.EggEvent.amount_paid,
             "paid_by": r.EggEvent.paid_by,
             "paid_at": r.EggEvent.paid_at,
             "exclude_from_stock": r.EggEvent.exclude_from_stock,
@@ -769,6 +834,7 @@ def calculate_period_summary(
             "voided_at": r.EggEvent.voided_at,
             "idempotency_key": r.EggEvent.idempotency_key,
             "created_at": r.EggEvent.created_at,
+            "payments": event_payments_map.get(r.EggEvent.id, []),
         }
         for r in borrowed_rows
     ]
@@ -785,6 +851,35 @@ def calculate_period_summary(
         .order_by(Expense.business_date.desc(), Expense.id.desc())
     )
     exp_item_rows = db.execute(exp_item_stmt).all()
+
+    borrowed_expense_ids = [
+        r.Expense.id
+        for r in exp_item_rows
+        if (r.Expense.is_borrowed or r.Expense.category == "borrowed" or not r.Expense.paid)
+    ]
+    expense_payments_map: Dict[int, List[Dict[str, Any]]] = {}
+    if borrowed_expense_ids:
+        x_rows = db.execute(
+            select(DebtPayment, User.name.label("creator_name"))
+            .outerjoin(User, DebtPayment.created_by == User.id)
+            .where(DebtPayment.expense_id.in_(borrowed_expense_ids))
+            .order_by(DebtPayment.created_at.desc(), DebtPayment.id.desc())
+        ).all()
+        for p in x_rows:
+            xid = p.DebtPayment.expense_id
+            if xid is not None:
+                expense_payments_map.setdefault(xid, []).append({
+                    "id": p.DebtPayment.id,
+                    "event_id": p.DebtPayment.event_id,
+                    "expense_id": p.DebtPayment.expense_id,
+                    "amount": p.DebtPayment.amount,
+                    "payment_date": p.DebtPayment.payment_date,
+                    "note": p.DebtPayment.note,
+                    "created_by": p.DebtPayment.created_by,
+                    "created_by_name": p.creator_name,
+                    "created_at": p.DebtPayment.created_at,
+                })
+
     expense_items = [
         {
             "id": r.Expense.id,
@@ -795,6 +890,7 @@ def calculate_period_summary(
             "amount": Decimal(str(r.Expense.amount)),
             "is_borrowed": bool(r.Expense.is_borrowed or r.Expense.category == "borrowed" or not r.Expense.paid),
             "paid": bool(r.Expense.paid),
+            "amount_paid": r.Expense.amount_paid,
             "paid_by": r.Expense.paid_by,
             "paid_at": r.Expense.paid_at,
             "created_by_name": r.creator_name,
@@ -812,6 +908,7 @@ def calculate_period_summary(
             "amount": Decimal(str(r.Expense.amount)),
             "is_borrowed": bool(r.Expense.is_borrowed or r.Expense.category == "borrowed" or not r.Expense.paid),
             "paid": bool(r.Expense.paid),
+            "amount_paid": r.Expense.amount_paid,
             "paid_by": r.Expense.paid_by,
             "paid_at": r.Expense.paid_at,
             "business_date": r.Expense.business_date,
@@ -821,6 +918,7 @@ def calculate_period_summary(
             "voided_by": r.Expense.voided_by,
             "voided_at": r.Expense.voided_at,
             "created_at": r.Expense.created_at,
+            "payments": expense_payments_map.get(r.Expense.id, []),
         }
         for r in exp_item_rows
         if (r.Expense.is_borrowed or r.Expense.category == "borrowed" or not r.Expense.paid)
@@ -847,16 +945,23 @@ def calculate_period_summary(
     tx_items = []
     for r in sales_rows:
         is_borrowed_unpaid = r.EggEvent.is_borrowed and not r.EggEvent.paid
+        paid_val = _event_paid_val(r.EggEvent)
+        unpaid_val = _event_unpaid_val(r.EggEvent)
         crates_count = r.EggEvent.eggs // per_crate if r.EggEvent.eggs else None
+        status_suffix = (
+            f" (Partially Paid: {paid_val} paid, {unpaid_val} left)"
+            if (is_borrowed_unpaid and paid_val > 0)
+            else ""
+        )
         tx_items.append({
             "id": f"event-{r.EggEvent.id}",
             "kind": "sale_borrowed" if is_borrowed_unpaid else "sale_cash",
             "business_date": r.EggEvent.business_date,
             "occurred_at": r.EggEvent.occurred_at,
-            "title": f"Credit Sale ({r.EggEvent.note or 'Customer'})" if is_borrowed_unpaid else f"Paid Sale ({r.EggEvent.note or 'Customer'})",
+            "title": (f"Credit Sale ({r.EggEvent.note or 'Customer'})" if is_borrowed_unpaid else f"Paid Sale ({r.EggEvent.note or 'Customer'})") + status_suffix,
             "description": r.EggEvent.note,
             "amount": Decimal(str(r.EggEvent.amount or 0)),
-            "is_cash_in": not is_borrowed_unpaid,
+            "is_cash_in": not is_borrowed_unpaid or paid_val > 0,
             "user_name": r.user_name,
             "crates": crates_count,
             "eggs": r.EggEvent.eggs,
@@ -873,12 +978,19 @@ def calculate_period_summary(
             if (r.Expense.category == "borrowed" or r.Expense.is_borrowed or not r.Expense.paid)
             else "Expense"
         )
+        exp_paid_val = _expense_paid_val(r.Expense)
+        exp_unpaid_val = _expense_unpaid_val(r.Expense)
+        exp_suffix = (
+            f" (Partially Paid: {exp_paid_val} paid, {exp_unpaid_val} left)"
+            if (not r.Expense.paid and exp_paid_val > 0)
+            else (" (Unpaid — Not Deducted)" if not r.Expense.paid else "")
+        )
         tx_items.append({
             "id": f"expense-{r.Expense.id}",
             "kind": f"expense_{r.Expense.category}",
             "business_date": r.Expense.business_date,
             "occurred_at": r.Expense.created_at,
-            "title": f"{cat_label}: {r.Expense.name}" + (" (Unpaid — Not Deducted)" if not r.Expense.paid else ""),
+            "title": f"{cat_label}: {r.Expense.name}" + exp_suffix,
             "description": r.Expense.quantity,
             "amount": Decimal(str(r.Expense.amount)),
             "is_cash_in": False,
@@ -896,10 +1008,9 @@ def calculate_period_summary(
         bd = r.EggEvent.business_date
         if bd not in daily_sales:
             daily_sales[bd] = {"cash": Decimal("0.00"), "borrowed": Decimal("0.00"), "count": 0, "users": set()}
-        if r.EggEvent.paid:
-            daily_sales[bd]["cash"] += Decimal(str(r.EggEvent.amount or 0))
-        elif r.EggEvent.is_borrowed:
-            daily_sales[bd]["borrowed"] += Decimal(str(r.EggEvent.amount or 0))
+        daily_sales[bd]["cash"] += _event_paid_val(r.EggEvent)
+        if r.EggEvent.is_borrowed:
+            daily_sales[bd]["borrowed"] += _event_unpaid_val(r.EggEvent)
         daily_sales[bd]["count"] += 1
         if r.user_name:
             daily_sales[bd]["users"].add(r.user_name)
@@ -935,31 +1046,25 @@ def calculate_period_summary(
                 cat = "other"
 
         amt = Decimal(str(r.Expense.amount))
+        paid_part = _expense_paid_val(r.Expense)
+        unpaid_part = _expense_unpaid_val(r.Expense)
         if cat == "feed":
             daily_exps[bd]["feed"] += amt
-            if r.Expense.paid:
-                daily_exps[bd]["feed_paid"] += amt
-            else:
-                daily_exps[bd]["feed_borrowed"] += amt
+            daily_exps[bd]["feed_paid"] += paid_part
+            daily_exps[bd]["feed_borrowed"] += unpaid_part
         elif cat == "crates":
             daily_exps[bd]["crates"] += amt
-            if r.Expense.paid:
-                daily_exps[bd]["crates_paid"] += amt
-            else:
-                daily_exps[bd]["crates_borrowed"] += amt
+            daily_exps[bd]["crates_paid"] += paid_part
+            daily_exps[bd]["crates_borrowed"] += unpaid_part
         else:
             daily_exps[bd]["other"] += amt
-            if r.Expense.paid:
-                daily_exps[bd]["other_paid"] += amt
-            else:
-                daily_exps[bd]["other_borrowed"] += amt
+            daily_exps[bd]["other_paid"] += paid_part
+            daily_exps[bd]["other_borrowed"] += unpaid_part
 
-        if r.Expense.paid:
-            daily_exps[bd]["cash_spent"] += amt
-            if r.Expense.is_borrowed:
-                daily_exps[bd]["borrowed_paid"] += amt
-        else:
-            daily_exps[bd]["borrowed_unpaid"] += amt
+        daily_exps[bd]["cash_spent"] += paid_part
+        if r.Expense.is_borrowed:
+            daily_exps[bd]["borrowed_paid"] += paid_part
+        daily_exps[bd]["borrowed_unpaid"] += unpaid_part
 
         daily_exps[bd]["count"] += 1
         if r.creator_name:

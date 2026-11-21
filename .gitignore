@@ -24,5 +24,8 @@ DATABASE_FLOW.md
 PLANNING.md
 FRONTEND_FLOW.md
 
-
-
+.agents/
+        .cursor/
+        .cursorrules
+        .groma/
+        .mcp.json

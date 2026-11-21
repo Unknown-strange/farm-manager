@@ -173,7 +173,7 @@ export function History() {
                         Revenue
                       </th>
                       <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                        Spent
+                        Expenses / Spent
                       </th>
                       <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
                         Net Cash

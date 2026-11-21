@@ -2,6 +2,26 @@ import { apiClient } from './client'
 
 export type EggEventType = 'received' | 'sold' | 'cracked'
 
+export interface DebtPayment {
+  id: number
+  event_id?: number | null
+  expense_id?: number | null
+  amount: string | number
+  payment_date: string
+  note?: string | null
+  created_by?: number | null
+  created_by_name?: string | null
+  created_at: string
+}
+
+export interface PaymentPayload {
+  amount?: number
+  set_paid_amount?: number
+  payment_date?: string
+  note?: string
+  reapply_to_money?: boolean
+}
+
 export interface EggEvent {
   id: number
   user_id: number
@@ -11,6 +31,9 @@ export interface EggEvent {
   amount?: string | number | null
   is_borrowed?: boolean
   paid?: boolean
+  amount_paid?: string | number | null
+  amount_remaining?: string | number | null
+  payment_status?: 'paid' | 'partial' | 'unpaid' | null
   paid_by?: number | null
   paid_at?: string | null
   exclude_from_stock?: boolean
@@ -22,6 +45,7 @@ export interface EggEvent {
   voided_at?: string | null
   idempotency_key?: string | null
   created_at: string
+  payments?: DebtPayment[]
 }
 
 export interface CreateEventPayload {
@@ -76,8 +100,8 @@ export const eventsApi = {
   updateEvent: (id: number, payload: UpdateEventPayload) =>
     apiClient.patch<EggEvent>(`/events/${id}`, payload).then((r) => r.data),
 
-  markPaid: (id: number) =>
-    apiClient.post<EggEvent>(`/events/${id}/pay`).then((r) => r.data),
+  markPaid: (id: number, payload?: PaymentPayload) =>
+    apiClient.post<EggEvent>(`/events/${id}/pay`, payload || {}).then((r) => r.data),
 
   markUnpaid: (id: number) =>
     apiClient.post<EggEvent>(`/events/${id}/unpay`).then((r) => r.data),

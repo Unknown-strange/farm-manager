@@ -87,6 +87,7 @@ def get_my_summary(
         func.coalesce(
             func.sum(
                 case(
+                    (EggEvent.amount_paid.isnot(None), EggEvent.amount_paid),
                     (EggEvent.paid.is_(True), EggEvent.amount),
                     else_=0,
                 )
@@ -96,7 +97,10 @@ def get_my_summary(
         func.coalesce(
             func.sum(
                 case(
-                    (and_(EggEvent.is_borrowed.is_(True), EggEvent.paid.is_(False)), EggEvent.amount),
+                    (
+                        and_(EggEvent.is_borrowed.is_(True), EggEvent.paid.is_(False)),
+                        func.coalesce(EggEvent.amount, 0) - func.coalesce(EggEvent.amount_paid, 0),
+                    ),
                     else_=0,
                 )
             ),

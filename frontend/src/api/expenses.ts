@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { DebtPayment, PaymentPayload } from './events'
 
 export type ExpenseCategory = 'feed' | 'crates' | 'other' | 'borrowed'
 
@@ -10,6 +11,9 @@ export interface Expense {
   amount: string | number
   is_borrowed?: boolean
   paid?: boolean
+  amount_paid?: string | number | null
+  amount_remaining?: string | number | null
+  payment_status?: 'paid' | 'partial' | 'unpaid' | null
   paid_by?: number | null
   paid_at?: string | null
   business_date: string
@@ -19,6 +23,7 @@ export interface Expense {
   voided_by?: number | null
   voided_at?: string | null
   created_at: string
+  payments?: DebtPayment[]
 }
 
 export interface CreateExpensePayload {
@@ -71,8 +76,8 @@ export const expensesApi = {
   voidExpense: (id: number) =>
     apiClient.post<Expense>(`/expenses/${id}/void`).then((r) => r.data),
 
-  markPaid: (id: number) =>
-    apiClient.post<Expense>(`/expenses/${id}/pay`).then((r) => r.data),
+  markPaid: (id: number, payload?: PaymentPayload) =>
+    apiClient.post<Expense>(`/expenses/${id}/pay`, payload || {}).then((r) => r.data),
 
   markUnpaid: (id: number) =>
     apiClient.post<Expense>(`/expenses/${id}/unpay`).then((r) => r.data),

@@ -61,6 +61,7 @@ class EggEvent(Base):
     business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     is_borrowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    amount_paid: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True, default=None)
     paid_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     exclude_from_stock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -75,6 +76,7 @@ class EggEvent(Base):
     user: Mapped["User"] = relationship("User", foreign_keys=[user_id])
     voider: Mapped[Optional["User"]] = relationship("User", foreign_keys=[voided_by])
     payer: Mapped[Optional["User"]] = relationship("User", foreign_keys=[paid_by])
+    payments: Mapped[list["DebtPayment"]] = relationship("DebtPayment", back_populates="event", cascade="all, delete-orphan")
 
     __table_args__ = (
         CheckConstraint("type IN ('received', 'sold', 'cracked')", name="check_event_type"),
@@ -96,6 +98,7 @@ class Expense(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     is_borrowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    amount_paid: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True, default=None)
     paid_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -110,6 +113,7 @@ class Expense(Base):
     creator: Mapped["User"] = relationship("User", foreign_keys=[created_by])
     voider: Mapped[Optional["User"]] = relationship("User", foreign_keys=[voided_by])
     payer: Mapped[Optional["User"]] = relationship("User", foreign_keys=[paid_by])
+    payments: Mapped[list["DebtPayment"]] = relationship("DebtPayment", back_populates="expense", cascade="all, delete-orphan")
 
     __table_args__ = (
         CheckConstraint("category IN ('feed', 'crates', 'other', 'borrowed')", name="check_expense_category"),
@@ -170,3 +174,23 @@ class AuditLog(Base):
         Index("ix_audit_log_table_record", "table_name", "record_id"),
         Index("ix_audit_log_at", "at"),
     )
+
+
+class DebtPayment(Base):
+    __tablename__ = "debt_payments"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    event_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("egg_events.id"), nullable=True, index=True)
+    expense_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("expenses.id"), nullable=True, index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    event: Mapped[Optional["EggEvent"]] = relationship("EggEvent", back_populates="payments")
+    expense: Mapped[Optional["Expense"]] = relationship("Expense", back_populates="payments")
+    creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by])
+

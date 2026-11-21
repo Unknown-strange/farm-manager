@@ -24,6 +24,7 @@ import { CurrencyInput } from '@/components/CurrencyInput'
 import { useToast } from '@/components/Toast'
 import { useCan } from '@/auth/useCan'
 import { eventsApi, type EggEvent } from '@/api/events'
+import { expensesApi, type Expense } from '@/api/expenses'
 import { summaryApi } from '@/api/summary'
 import { settingsApi } from '@/api/settings'
 import { formatEggs } from '@/lib/eggs'
@@ -60,6 +61,34 @@ export function Home() {
     queryKey: ['events', { date: today }],
     queryFn: () => eventsApi.getEvents({ date: today }),
   })
+
+  const { data: todayExpenses = [], isLoading: expensesLoading } = useQuery({
+    queryKey: ['expenses', { date: today }],
+    queryFn: () => expensesApi.getExpenses({ date: today }),
+  })
+
+  const todayExpensesTotal = todayExpenses
+    .filter((e) => !e.voided)
+    .reduce((sum, e) => sum + Number(e.amount), 0)
+
+  type HomeActivityRow =
+    | { kind: 'event'; id: string; data: EggEvent; timestamp: string }
+    | { kind: 'expense'; id: string; data: Expense; timestamp: string }
+
+  const combinedActivity: HomeActivityRow[] = [
+    ...todayEvents.map((ev) => ({
+      kind: 'event' as const,
+      id: `ev-${ev.id}`,
+      data: ev,
+      timestamp: ev.occurred_at,
+    })),
+    ...todayExpenses.map((exp) => ({
+      kind: 'expense' as const,
+      id: `exp-${exp.id}`,
+      data: exp,
+      timestamp: exp.created_at,
+    })),
+  ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
 
   const updateMutation = useMutation({
     mutationFn: (payload: { id: number; eggs: number; amount?: number | null; note?: string }) =>
@@ -240,8 +269,8 @@ export function Home() {
             )}
           </section>
 
-          {/* Shift Summary (2 Cards) */}
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* Shift Summary (3 Cards) */}
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             <StatCard
               label="Sales recorded today"
               value={String(mySummary?.sales_count ?? 0)}
@@ -256,15 +285,26 @@ export function Home() {
               icon={<Wallet size={20} />}
               variant="success"
             />
+            <StatCard
+              label="Today's Spent / Expenses"
+              value={formatMoney(todayExpensesTotal)}
+              helper={
+                todayExpenses.length > 0
+                  ? `${todayExpenses.length} expense record${todayExpenses.length === 1 ? '' : 's'} today`
+                  : 'Feed, crates & supply costs'
+              }
+              icon={<Receipt size={20} />}
+              variant="danger"
+            />
           </section>
 
           {/* Today's Activity Log */}
           <section className="card overflow-hidden">
             <div className="px-6 py-4 border-b border-border flex items-center justify-between">
               <div>
-                <h2 className="text-title-section text-ink">My entries today</h2>
+                <h2 className="text-title-section text-ink">My entries &amp; expenses today</h2>
                 <p className="text-xs text-muted">
-                  Recent logs submitted under your account during this shift
+                  Recent activity submitted under your account during this shift
                 </p>
               </div>
               <Link
@@ -276,12 +316,12 @@ export function Home() {
               </Link>
             </div>
 
-            {eventsLoading ? (
+            {eventsLoading || expensesLoading ? (
               <div className="py-12 flex items-center justify-center text-muted gap-2">
                 <Loader2 size={18} className="animate-spin" />
-                <span>Loading today&apos;s entries...</span>
+                <span>Loading today&apos;s activity...</span>
               </div>
-            ) : todayEvents.length === 0 ? (
+            ) : combinedActivity.length === 0 ? (
               <div className="py-12 text-center text-muted text-body-default">
                 No entries recorded yet today. Choose a Quick Action above to start.
               </div>
@@ -297,7 +337,7 @@ export function Home() {
                         Type
                       </th>
                       <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Quantity (Crates + Eggs)
+                        Quantity
                       </th>
                       <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted text-right">
                         Amount
@@ -311,60 +351,105 @@ export function Home() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border text-sm">
-                    {todayEvents.map((ev) => (
-                      <tr
-                        key={ev.id}
-                        className={`hover:bg-canvas/60 transition-colors ${ev.voided ? 'opacity-50 line-through' : ''
-                          }`}
-                      >
-                        <td className="py-3.5 px-6 text-muted tabular-nums whitespace-nowrap">
-                          {formatTime(ev.occurred_at)}
-                        </td>
-                        <td className="py-3.5 px-6 whitespace-nowrap">
-                          <TypeTag type={ev.type} />
-                        </td>
-                        <td className="py-3.5 px-6 font-medium text-ink tabular-nums">
-                          {formatEggs(ev.eggs, perCrate)}{' '}
-                          <span className="text-xs text-muted font-normal">
-                            ({ev.eggs} eggs)
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-6 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
-                          {ev.type === 'sold' && ev.amount != null
-                            ? formatMoney(Number(ev.amount))
-                            : '—'}
-                        </td>
-                        <td className="py-3.5 px-6 text-muted max-w-xs truncate">
-                          {ev.note || '—'}
-                        </td>
-                        <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                          {ev.voided ? (
-                            <span className="badge-neutral">Voided</span>
-                          ) : (
-                            <div className="inline-flex items-center gap-3">
-                              {canEditOwn && (
-                                <button
-                                  onClick={() => openEditModal(ev)}
-                                  className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Pencil size={13} />
-                                  Edit
-                                </button>
+                    {combinedActivity.map((row) => {
+                      if (row.kind === 'event') {
+                        const ev = row.data
+                        return (
+                          <tr
+                            key={row.id}
+                            className={`hover:bg-canvas/60 transition-colors ${
+                              ev.voided ? 'opacity-50 line-through' : ''
+                            }`}
+                          >
+                            <td className="py-3.5 px-6 text-muted tabular-nums whitespace-nowrap">
+                              {formatTime(ev.occurred_at)}
+                            </td>
+                            <td className="py-3.5 px-6 whitespace-nowrap">
+                              <TypeTag type={ev.type} />
+                            </td>
+                            <td className="py-3.5 px-6 font-medium text-ink tabular-nums">
+                              {formatEggs(ev.eggs, perCrate)}{' '}
+                              <span className="text-xs text-muted font-normal">
+                                ({ev.eggs} eggs)
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-6 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
+                              {ev.type === 'sold' && ev.amount != null
+                                ? formatMoney(Number(ev.amount))
+                                : '—'}
+                            </td>
+                            <td className="py-3.5 px-6 text-muted max-w-xs truncate">
+                              {ev.note || '—'}
+                            </td>
+                            <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                              {ev.voided ? (
+                                <span className="badge-neutral">Voided</span>
+                              ) : (
+                                <div className="inline-flex items-center gap-3">
+                                  {canEditOwn && (
+                                    <button
+                                      onClick={() => openEditModal(ev)}
+                                      className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-1"
+                                    >
+                                      <Pencil size={13} />
+                                      Edit
+                                    </button>
+                                  )}
+                                  {canVoidOwn && (
+                                    <button
+                                      onClick={() => setVoidingEvent(ev)}
+                                      className="text-xs font-semibold text-danger hover:underline inline-flex items-center gap-1"
+                                    >
+                                      <Ban size={13} />
+                                      Void
+                                    </button>
+                                  )}
+                                </div>
                               )}
-                              {canVoidOwn && (
-                                <button
-                                  onClick={() => setVoidingEvent(ev)}
-                                  className="text-xs font-semibold text-danger hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Ban size={13} />
-                                  Void
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            </td>
+                          </tr>
+                        )
+                      } else {
+                        const exp = row.data
+                        return (
+                          <tr
+                            key={row.id}
+                            className={`hover:bg-canvas/60 transition-colors ${
+                              exp.voided ? 'opacity-50 line-through' : ''
+                            }`}
+                          >
+                            <td className="py-3.5 px-6 text-muted tabular-nums whitespace-nowrap">
+                              {formatTime(exp.created_at)}
+                            </td>
+                            <td className="py-3.5 px-6 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <TypeTag type="expense" />
+                                <span className="capitalize text-xs text-muted">
+                                  ({exp.category})
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-6 font-medium text-ink tabular-nums">
+                              {exp.quantity || '—'}
+                            </td>
+                            <td className="py-3.5 px-6 text-right font-semibold text-danger tabular-nums whitespace-nowrap">
+                              - {formatMoney(Number(exp.amount))}
+                            </td>
+                            <td className="py-3.5 px-6 text-ink max-w-xs truncate font-medium">
+                              {exp.name}
+                            </td>
+                            <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                              <Link
+                                to="/expenses"
+                                className="text-xs font-semibold text-brand hover:underline"
+                              >
+                                View
+                              </Link>
+                            </td>
+                          </tr>
+                        )
+                      }
+                    })}
                   </tbody>
                 </table>
               </div>
