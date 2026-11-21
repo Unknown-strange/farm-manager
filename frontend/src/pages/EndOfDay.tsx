@@ -29,7 +29,7 @@ import { useToast } from '@/components/Toast'
 import { closingsApi } from '@/api/closings'
 import { summaryApi, type SummaryPeriod } from '@/api/summary'
 import { eventsApi, type EggEvent, type PaymentPayload } from '@/api/events'
-import { expensesApi, type Expense } from '@/api/expenses'
+import { expensesApi } from '@/api/expenses'
 import { settingsApi } from '@/api/settings'
 import { formatEggs } from '@/lib/eggs'
 import { formatMoney } from '@/lib/money'
@@ -47,7 +47,6 @@ export function EndOfDay() {
   const [customFrom, setCustomFrom] = useState<string>(today)
   const [customTo, setCustomTo] = useState<string>(today)
   const [borrowedTab, setBorrowedTab] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
-  const [borrowedExpenseTab, setBorrowedExpenseTab] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
   const [financialTab, setFinancialTab] = useState<'daily' | 'expenses' | 'transactions'>('daily')
   const [txFilter, setTxFilter] = useState<'all' | 'sales' | 'expenses' | 'credit'>('all')
   const [isOtherExpensesOpen, setIsOtherExpensesOpen] = useState(false)
@@ -161,27 +160,15 @@ export function EndOfDay() {
     setPaymentModalTarget({
       id: ev.id,
       kind: 'sale',
-      title: ev.note || 'Unnamed Customer',
-      subtitle: `${formatDate(ev.business_date)} · ${formatEggs(ev.eggs, perCrate)} (${ev.eggs} eggs)`,
+      title: ev.note || (ev.eggs === 0 ? 'Borrowed Money' : 'Unnamed Customer'),
+      subtitle:
+        ev.eggs === 0
+          ? `${formatDate(ev.business_date)} · Money Borrowed (No Eggs)`
+          : `${formatDate(ev.business_date)} · ${formatEggs(ev.eggs, perCrate)} (${ev.eggs} eggs)`,
       totalAmount: tot,
       amountPaid: paidAmt,
       paid: Boolean(ev.paid),
       payments: ev.payments,
-    })
-  }
-
-  const openExpensePaymentModal = (exp: Expense) => {
-    const tot = Number(exp.amount ?? 0)
-    const paidAmt = exp.amount_paid != null ? Number(exp.amount_paid) : exp.paid ? tot : 0
-    setPaymentModalTarget({
-      id: exp.id,
-      kind: 'expense',
-      title: exp.name,
-      subtitle: `${formatDate(exp.business_date)}${exp.quantity ? ` · ${exp.quantity}` : ''}`,
-      totalAmount: tot,
-      amountPaid: paidAmt,
-      paid: Boolean(exp.paid),
-      payments: exp.payments,
     })
   }
 
@@ -239,13 +226,6 @@ export function EndOfDay() {
   const cashSpent = Number(periodSummary?.cash_spent ?? (feedPaid + cratesPaid + otherPaid))
   const unpaidBorrowedOutside = Number(periodSummary?.unpaid_borrowed_outside_period ?? 0)
   const stockAdjustmentEggs = Number(periodSummary?.stock_adjustment_eggs ?? 0)
-
-  const allBorrowedExpenses = periodSummary?.borrowed_expenses ?? []
-  const filteredBorrowedExpenses = allBorrowedExpenses.filter((exp) => {
-    if (borrowedExpenseTab === 'unpaid') return exp.paid === false
-    if (borrowedExpenseTab === 'paid') return exp.paid === true
-    return true
-  })
 
   const filteredBorrowedSales = allBorrowedSales.filter((ev) => {
     if (borrowedTab === 'unpaid') return !ev.paid
@@ -1612,8 +1592,16 @@ export function EndOfDay() {
                                 {ev.user_name || `User #${ev.user_id}`}
                               </td>
                               <td className="py-3.5 px-6 text-ink tabular-nums whitespace-nowrap">
-                                {formatEggs(ev.eggs, perCrate)}{' '}
-                                <span className="text-xs text-muted">({ev.eggs} eggs)</span>
+                                {ev.eggs === 0 ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-canvas text-ink border border-border">
+                                    Money Only (No Eggs)
+                                  </span>
+                                ) : (
+                                  <>
+                                    {formatEggs(ev.eggs, perCrate)}{' '}
+                                    <span className="text-xs text-muted">({ev.eggs} eggs)</span>
+                                  </>
+                                )}
                               </td>
                               <td className="py-3.5 px-6 text-right tabular-nums whitespace-nowrap">
                                 <span className="font-bold text-ink block">{formatMoney(tot)}</span>
@@ -1668,166 +1656,6 @@ export function EndOfDay() {
                                         disabled={markSaleUnpaidMutation.isPending}
                                         onClick={() => markSaleUnpaidMutation.mutate(ev.id)}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-card border border-border text-muted hover:text-ink text-xs font-semibold transition-all disabled:opacity-50"
-                                      >
-                                        Revert Unpaid
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* ==================== 4B. ADMIN SECTION: BORROWED EXPENSES MANAGEMENT ==================== */}
-              <div className="card overflow-hidden">
-                <div className="px-6 py-4 border-b border-border bg-warn-bg/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div>
-                    <h2 className="text-title-section text-ink flex items-center gap-2">
-                      <Clock size={18} className="text-warn" />
-                      Borrowed Expenses Management (Admin Only) · {period.toUpperCase()}
-                    </h2>
-                    <p className="text-xs text-muted">
-                      Borrowed expenses sit here and are <strong>not subtracted</strong> from Money We Have until you click <strong>Mark as Paid</strong>.
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {(
-                      [
-                        { label: 'Unpaid (Not Deducted)', value: 'unpaid' },
-                        { label: 'Paid (Deducted)', value: 'paid' },
-                        { label: 'All Borrowed Expenses', value: 'all' },
-                      ] as const
-                    ).map((tab) => (
-                      <button
-                        key={tab.value}
-                        type="button"
-                        onClick={() => setBorrowedExpenseTab(tab.value)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                          borrowedExpenseTab === tab.value
-                            ? 'bg-brand text-white'
-                            : 'bg-card text-muted hover:text-ink border border-border'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {filteredBorrowedExpenses.length === 0 ? (
-                  <div className="py-10 text-center text-muted text-sm">
-                    {borrowedExpenseTab === 'unpaid'
-                      ? 'No unpaid borrowed expenses for this period!'
-                      : 'No borrowed expenses found for this filter.'}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-canvas border-b border-border">
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                            Date
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                            Item / Description
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                            Recorded By
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                            Quantity
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                            Amount
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted">
-                            Status
-                          </th>
-                          <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                            Admin Action
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border text-sm">
-                        {filteredBorrowedExpenses.map((exp) => {
-                          const tot = Number(exp.amount ?? 0)
-                          const paidAmt = exp.amount_paid != null ? Number(exp.amount_paid) : exp.paid ? tot : 0
-                          const remAmt = Math.max(0, Number((tot - paidAmt).toFixed(2)))
-                          const isPartial = !exp.paid && paidAmt > 0
-                          return (
-                            <tr key={exp.id} className="hover:bg-canvas/60 transition-colors">
-                              <td className="py-3.5 px-6 text-muted tabular-nums whitespace-nowrap">
-                                <span className="font-medium text-ink">{formatDate(exp.business_date)}</span>
-                              </td>
-                              <td className="py-3.5 px-6 font-semibold text-ink">
-                                {exp.name}
-                              </td>
-                              <td className="py-3.5 px-6 text-muted whitespace-nowrap">
-                                {exp.created_by_name || `User #${exp.created_by}`}
-                              </td>
-                              <td className="py-3.5 px-6 text-ink tabular-nums whitespace-nowrap">
-                                {exp.quantity || '—'}
-                              </td>
-                              <td className="py-3.5 px-6 text-right tabular-nums whitespace-nowrap">
-                                <span className="font-bold text-ink block">{formatMoney(tot)}</span>
-                                {paidAmt > 0 && (
-                                  <span className="text-xs text-danger block">Paid: {formatMoney(paidAmt)}</span>
-                                )}
-                                {remAmt > 0 && (
-                                  <span className="text-xs text-warn block">Left: {formatMoney(remAmt)}</span>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-6 whitespace-nowrap">
-                                {exp.paid ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
-                                    <Check size={12} />
-                                    Paid (Deducted)
-                                  </span>
-                                ) : isPartial ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                    <Clock size={12} />
-                                    Paid in Bits ({formatMoney(paidAmt)})
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                    <Clock size={12} />
-                                    Borrowed (Unpaid)
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-2">
-                                  {!exp.paid ? (
-                                    <button
-                                      type="button"
-                                      disabled={markExpensePaidMutation.isPending}
-                                      onClick={() => openExpensePaymentModal(exp)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white hover:opacity-90 text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
-                                    >
-                                      <CheckCircle2 size={14} />
-                                      Pay / In Bits
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => openExpensePaymentModal(exp)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-brand/30 bg-brand/10 text-brand hover:bg-brand/20 text-xs font-semibold transition-colors"
-                                      >
-                                        Adjust / Fix
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={markExpenseUnpaidMutation.isPending}
-                                        onClick={() => markExpenseUnpaidMutation.mutate(exp.id)}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-card border border-border text-muted hover:text-ink text-xs font-semibold transition-all disabled:opacity-50"
                                       >
                                         Revert Unpaid
                                       </button>

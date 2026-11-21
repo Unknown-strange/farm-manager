@@ -80,7 +80,7 @@ class EggEvent(Base):
 
     __table_args__ = (
         CheckConstraint("type IN ('received', 'sold', 'cracked')", name="check_event_type"),
-        CheckConstraint("eggs > 0", name="check_event_eggs_positive"),
+        CheckConstraint("eggs >= 0", name="check_event_eggs_positive"),
         CheckConstraint("amount IS NULL OR amount >= 0", name="check_event_amount_positive"),
         CheckConstraint("type = 'sold' OR amount IS NULL", name="check_event_sold_amount"),
         Index("ix_egg_events_business_date_type", "business_date", "type"),

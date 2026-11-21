@@ -283,7 +283,7 @@ export function BeginningEntry() {
 
   // Borrowed entry form state
   const [borrowedDate, setBorrowedDate] = useState<string>(today)
-  const [borrowedUnitMode, setBorrowedUnitMode] = useState<'crates' | 'eggs'>('crates')
+  const [borrowedUnitMode, setBorrowedUnitMode] = useState<'crates' | 'eggs' | 'money_only'>('crates')
   const [borrowedCrates, setBorrowedCrates] = useState<string>('')
   const [borrowedEggsCount, setBorrowedEggsCount] = useState<string>('')
   const [borrowedPricingMode, setBorrowedPricingMode] = useState<'multiply' | 'manual'>('multiply')
@@ -293,12 +293,14 @@ export function BeginningEntry() {
   const [excludeFromStock, setExcludeFromStock] = useState<boolean>(true)
 
   const computedBorrowedEggs =
-    borrowedUnitMode === 'crates'
-      ? (parseInt(borrowedCrates, 10) || 0) * perCrate
-      : parseInt(borrowedEggsCount, 10) || 0
+    borrowedUnitMode === 'money_only'
+      ? 0
+      : borrowedUnitMode === 'crates'
+        ? (parseInt(borrowedCrates, 10) || 0) * perCrate
+        : parseInt(borrowedEggsCount, 10) || 0
 
   const computedBorrowedAmount =
-    borrowedPricingMode === 'manual'
+    borrowedUnitMode === 'money_only' || borrowedPricingMode === 'manual'
       ? Number((parseFloat(borrowedManualAmount) || 0).toFixed(2))
       : borrowedUnitMode === 'crates'
         ? Number(((parseInt(borrowedCrates, 10) || 0) * (parseFloat(borrowedUnitPrice) || 0)).toFixed(2))
@@ -306,8 +308,8 @@ export function BeginningEntry() {
 
   const createBorrowedMutation = useMutation({
     mutationFn: async () => {
-      if (computedBorrowedEggs <= 0) {
-        throw new Error('Please enter the number of crates or eggs borrowed')
+      if (borrowedUnitMode !== 'money_only' && computedBorrowedEggs <= 0) {
+        throw new Error('Please enter the number of crates or eggs borrowed (or select Just Money Borrowed)')
       }
       if (computedBorrowedAmount <= 0) {
         throw new Error('Please enter a valid borrowed amount or unit price')
@@ -317,13 +319,20 @@ export function BeginningEntry() {
         eggs: computedBorrowedEggs,
         amount: computedBorrowedAmount,
         is_borrowed: true,
-        exclude_from_stock: excludeFromStock,
+        exclude_from_stock: borrowedUnitMode === 'money_only' ? true : excludeFromStock,
         business_date: borrowedDate,
-        note: borrowedNote.trim() || 'Borrowed / Credit entry',
+        note:
+          borrowedNote.trim() ||
+          (borrowedUnitMode === 'money_only' ? 'Borrowed Money' : 'Borrowed / Credit entry'),
       })
     },
     onSuccess: () => {
-      toast('Borrowed eggs & money recorded!', 'success')
+      toast(
+        borrowedUnitMode === 'money_only'
+          ? `Borrowed money (${formatMoney(computedBorrowedAmount)}) recorded and subtracted from Money We Have!`
+          : 'Borrowed eggs & money recorded!',
+        'success',
+      )
       setBorrowedCrates('')
       setBorrowedEggsCount('')
       setBorrowedUnitPrice('')
@@ -332,6 +341,7 @@ export function BeginningEntry() {
       queryClient.invalidateQueries({ queryKey: ['period-summary'] })
       queryClient.invalidateQueries({ queryKey: ['summary'] })
       queryClient.invalidateQueries({ queryKey: ['events'] })
+      queryClient.invalidateQueries({ queryKey: ['settings'] })
     },
     onError: (err: unknown) => {
       const msg =
@@ -421,8 +431,8 @@ export function BeginningEntry() {
   })
 
   // 4. Borrowed status management (Mark as Paid / Pay in Bits / Revert to Unpaid)
-  const [borrowedLedgerType, setBorrowedLedgerType] = useState<'sales' | 'expenses'>('sales')
   const [borrowedFilter, setBorrowedFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
+  const [borrowedExpenseFilter, setBorrowedExpenseFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
   const [paymentModalTarget, setPaymentModalTarget] = useState<PaymentModalTarget | null>(null)
 
   const markPaidMutation = useMutation({
@@ -510,8 +520,8 @@ export function BeginningEntry() {
 
   const allBorrowedExpenses: Expense[] = allTimeSummary?.borrowed_expenses ?? []
   const filteredBorrowedExpenses = allBorrowedExpenses.filter((exp) => {
-    if (borrowedFilter === 'unpaid') return !exp.paid
-    if (borrowedFilter === 'paid') return Boolean(exp.paid)
+    if (borrowedExpenseFilter === 'unpaid') return !exp.paid
+    if (borrowedExpenseFilter === 'paid') return Boolean(exp.paid)
     return true
   })
 
@@ -521,8 +531,11 @@ export function BeginningEntry() {
     setPaymentModalTarget({
       id: ev.id,
       kind: 'sale',
-      title: ev.note || 'Borrowed Sale',
-      subtitle: `${formatDate(ev.business_date)} · ${formatEggs(ev.eggs, perCrate)} (${ev.eggs} eggs)`,
+      title: ev.note || (ev.eggs === 0 ? 'Borrowed Money' : 'Borrowed Sale'),
+      subtitle:
+        ev.eggs === 0
+          ? `${formatDate(ev.business_date)} · Money Borrowed (No Eggs)`
+          : `${formatDate(ev.business_date)} · ${formatEggs(ev.eggs, perCrate)} (${ev.eggs} eggs)`,
       totalAmount: tot,
       amountPaid: paidAmt,
       paid: Boolean(ev.paid),
@@ -847,12 +860,12 @@ export function BeginningEntry() {
                 {/* Unit Mode & Pricing Mode */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="block text-label-sm text-ink">Quantity Mode</label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-label-sm text-ink">What Was Borrowed?</label>
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => setBorrowedUnitMode('crates')}
-                        className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
+                        className={`py-2 px-2.5 rounded text-xs font-semibold border transition-colors ${
                           borrowedUnitMode === 'crates'
                             ? 'bg-brand-tint text-brand border-brand'
                             : 'bg-card text-muted border-border'
@@ -863,7 +876,7 @@ export function BeginningEntry() {
                       <button
                         type="button"
                         onClick={() => setBorrowedUnitMode('eggs')}
-                        className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
+                        className={`py-2 px-2.5 rounded text-xs font-semibold border transition-colors ${
                           borrowedUnitMode === 'eggs'
                             ? 'bg-brand-tint text-brand border-brand'
                             : 'bg-card text-muted border-border'
@@ -871,88 +884,59 @@ export function BeginningEntry() {
                       >
                         By Single Eggs
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBorrowedUnitMode('money_only')
+                          setBorrowedPricingMode('manual')
+                        }}
+                        className={`py-2 px-2.5 rounded text-xs font-semibold border transition-colors ${
+                          borrowedUnitMode === 'money_only'
+                            ? 'bg-warn-bg text-warn border-warn font-bold'
+                            : 'bg-card text-muted border-border'
+                        }`}
+                      >
+                        Just Money Borrowed
+                      </button>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-label-sm text-ink">Amount Calculation</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setBorrowedPricingMode('multiply')}
-                        className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
-                          borrowedPricingMode === 'multiply'
-                            ? 'bg-brand-tint text-brand border-brand'
-                            : 'bg-card text-muted border-border'
-                        }`}
-                      >
-                        Rate × Quantity
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBorrowedPricingMode('manual')}
-                        className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
-                          borrowedPricingMode === 'manual'
-                            ? 'bg-brand-tint text-brand border-brand'
-                            : 'bg-card text-muted border-border'
-                        }`}
-                      >
-                        Enter Direct Amount
-                      </button>
+                  {borrowedUnitMode !== 'money_only' && (
+                    <div className="space-y-1.5">
+                      <label className="block text-label-sm text-ink">Amount Calculation</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBorrowedPricingMode('multiply')}
+                          className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
+                            borrowedPricingMode === 'multiply'
+                              ? 'bg-brand-tint text-brand border-brand'
+                              : 'bg-card text-muted border-border'
+                          }`}
+                        >
+                          Rate × Quantity
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBorrowedPricingMode('manual')}
+                          className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
+                            borrowedPricingMode === 'manual'
+                              ? 'bg-brand-tint text-brand border-brand'
+                              : 'bg-card text-muted border-border'
+                          }`}
+                        >
+                          Enter Direct Amount
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-label-sm text-ink mb-1.5">
-                      {borrowedUnitMode === 'crates' ? 'Number of Crates Borrowed' : 'Number of Eggs Borrowed'}
-                    </label>
-                    {borrowedUnitMode === 'crates' ? (
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        value={borrowedCrates}
-                        onChange={(e) => setBorrowedCrates(e.target.value)}
-                        placeholder="0"
-                        className="input-base tabular-nums"
-                      />
-                    ) : (
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        value={borrowedEggsCount}
-                        onChange={(e) => setBorrowedEggsCount(e.target.value)}
-                        placeholder="0"
-                        className="input-base tabular-nums"
-                      />
-                    )}
-                    <p className="text-xs text-muted mt-1">
-                      Total: {formatEggs(computedBorrowedEggs, perCrate)} ({computedBorrowedEggs} eggs)
-                    </p>
-                  </div>
-
-                  {borrowedPricingMode === 'multiply' ? (
+                {borrowedUnitMode === 'money_only' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-label-sm text-ink mb-1.5">
-                        {borrowedUnitMode === 'crates' ? 'Price per Crate (GH₵)' : 'Price per Egg (GH₵)'}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={borrowedUnitPrice}
-                        onChange={(e) => setBorrowedUnitPrice(e.target.value)}
-                        placeholder="0.00"
-                        className="input-base tabular-nums"
-                      />
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="block text-label-sm text-ink mb-1.5">
-                        Total Money Owed (GH₵)
+                        Amount of Money Borrowed from Us (GH₵)
                       </label>
                       <input
                         type="number"
@@ -961,33 +945,118 @@ export function BeginningEntry() {
                         value={borrowedManualAmount}
                         onChange={(e) => setBorrowedManualAmount(e.target.value)}
                         placeholder="0.00"
-                        className="input-base tabular-nums"
+                        className="input-base tabular-nums text-base font-bold"
                       />
+                      <p className="text-xs text-muted mt-1">
+                        Money-only debt (0 eggs deducted from stock).
+                      </p>
                     </div>
-                  )}
 
-                  <div className="bg-warn-bg/50 border border-warn/40 rounded-lg p-3 flex flex-col justify-center">
-                    <span className="text-xs font-semibold text-warn uppercase">
-                      Amount Yet to Be Paid
-                    </span>
-                    <span className="text-xl font-extrabold text-ink tabular-nums mt-0.5">
-                      {formatMoney(computedBorrowedAmount)}
-                    </span>
+                    <div className="bg-warn-bg/50 border border-warn/40 rounded-lg p-3 flex flex-col justify-center">
+                      <span className="text-xs font-semibold text-warn uppercase">
+                        Borrowed Money Yet to Be Paid
+                      </span>
+                      <span className="text-xl font-extrabold text-ink tabular-nums mt-0.5">
+                        {formatMoney(computedBorrowedAmount)}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-label-sm text-ink mb-1.5">
+                        {borrowedUnitMode === 'crates' ? 'Number of Crates Borrowed' : 'Number of Eggs Borrowed'}
+                      </label>
+                      {borrowedUnitMode === 'crates' ? (
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={borrowedCrates}
+                          onChange={(e) => setBorrowedCrates(e.target.value)}
+                          placeholder="0"
+                          className="input-base tabular-nums"
+                        />
+                      ) : (
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={borrowedEggsCount}
+                          onChange={(e) => setBorrowedEggsCount(e.target.value)}
+                          placeholder="0"
+                          className="input-base tabular-nums"
+                        />
+                      )}
+                      <p className="text-xs text-muted mt-1">
+                        Total: {formatEggs(computedBorrowedEggs, perCrate)} ({computedBorrowedEggs} eggs)
+                      </p>
+                    </div>
 
-                {/* Stock deduction toggle */}
-                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-canvas border border-border cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={excludeFromStock}
-                    onChange={(e) => setExcludeFromStock(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-border text-brand focus:ring-brand"
-                  />
-                  <span className="text-xs text-ink">
-                    <strong>Old debt (do not deduct from current egg stock):</strong> Check this if these eggs were already handed out before you counted your current Beginning Egg Stock. Uncheck if the eggs are being taken from current stock now.
-                  </span>
-                </label>
+                    {borrowedPricingMode === 'multiply' ? (
+                      <div>
+                        <label className="block text-label-sm text-ink mb-1.5">
+                          {borrowedUnitMode === 'crates' ? 'Price per Crate (GH₵)' : 'Price per Egg (GH₵)'}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={borrowedUnitPrice}
+                          onChange={(e) => setBorrowedUnitPrice(e.target.value)}
+                          placeholder="0.00"
+                          className="input-base tabular-nums"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-label-sm text-ink mb-1.5">
+                          Total Money Owed (GH₵)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={borrowedManualAmount}
+                          onChange={(e) => setBorrowedManualAmount(e.target.value)}
+                          placeholder="0.00"
+                          className="input-base tabular-nums"
+                        />
+                      </div>
+                    )}
+
+                    <div className="bg-warn-bg/50 border border-warn/40 rounded-lg p-3 flex flex-col justify-center">
+                      <span className="text-xs font-semibold text-warn uppercase">
+                        Amount Yet to Be Paid
+                      </span>
+                      <span className="text-xl font-extrabold text-ink tabular-nums mt-0.5">
+                        {formatMoney(computedBorrowedAmount)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Stock / Cash deduction notice */}
+                {borrowedUnitMode === 'money_only' ? (
+                  <div className="p-3 rounded-lg bg-warn-bg/40 border border-warn/30 text-xs text-ink">
+                    <strong>How Borrowed Money Works:</strong> Recording this will immediately{' '}
+                    <strong className="text-danger">subtract {formatMoney(computedBorrowedAmount)}</strong> from your{' '}
+                    <strong>Money We Have</strong>. As the borrower pays it back (in bits or in full) in Section 4 below, your{' '}
+                    <strong>Money We Have</strong> will <strong className="text-success">increase</strong> by each amount paid.
+                  </div>
+                ) : (
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-canvas border border-border cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={excludeFromStock}
+                      onChange={(e) => setExcludeFromStock(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-border text-brand focus:ring-brand"
+                    />
+                    <span className="text-xs text-ink">
+                      <strong>Old debt (do not deduct from current egg stock):</strong> Check this if these eggs were already handed out before you counted your current Beginning Egg Stock. Uncheck if the eggs are being taken from current stock now.
+                    </span>
+                  </label>
+                )}
 
                 <div className="flex justify-end">
                   <button
@@ -1004,7 +1073,9 @@ export function BeginningEntry() {
                     ) : (
                       <>
                         <PlusCircle size={16} />
-                        Record Borrowed Eggs & Money
+                        {borrowedUnitMode === 'money_only'
+                          ? 'Record Borrowed Money'
+                          : 'Record Borrowed Eggs & Money'}
                       </>
                     )}
                   </button>
@@ -1433,43 +1504,16 @@ export function BeginningEntry() {
             )}
           </div>
 
-          {/* SECTION 4: Borrowed Eggs & Money / Borrowed Expenses Ledger — Pay in Bits or Full */}
+          {/* SECTION 4: Borrowed Eggs & Money Ledger — Pay in Bits or Full */}
           <div className="card overflow-hidden">
-            <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex flex-col gap-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h2 className="text-title-section text-ink">
-                    4. Borrowed Sales &amp; Borrowed Expenses — Pay in Bits or Full
-                  </h2>
-                  <p className="text-xs text-muted">
-                    Record partial payments (&ldquo;in bits&rdquo;) or full settlement, or adjust already-entered records so they reflect in <strong>Money We Have</strong>.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBorrowedLedgerType('sales')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                      borrowedLedgerType === 'sales'
-                        ? 'bg-brand text-white border-brand'
-                        : 'bg-canvas text-muted border-border hover:text-ink'
-                    }`}
-                  >
-                    Borrowed Sales ({formatMoney(unpaidBorrowedTotal)} unpaid)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBorrowedLedgerType('expenses')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                      borrowedLedgerType === 'expenses'
-                        ? 'bg-brand text-white border-brand'
-                        : 'bg-canvas text-muted border-border hover:text-ink'
-                    }`}
-                  >
-                    Borrowed Expenses ({formatMoney(unpaidBorrowedExpensesTotal)} unpaid)
-                  </button>
-                </div>
+            <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-title-section text-ink">
+                  4. Borrowed Eggs &amp; Money — Change Status to Paid (or Pay in Bits)
+                </h2>
+                <p className="text-xs text-muted">
+                  When a customer pays their borrowed eggs or borrowed money (in bits or in full), click <strong>Mark as Paid / Pay in Bits</strong> to add it to <strong>Money We Have</strong>.
+                </p>
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -1477,25 +1521,15 @@ export function BeginningEntry() {
                   [
                     {
                       key: 'unpaid',
-                      label: `Unpaid / Partial (${
-                        borrowedLedgerType === 'sales'
-                          ? allBorrowedSales.filter((b) => !b.paid).length
-                          : allBorrowedExpenses.filter((b) => !b.paid).length
-                      })`,
+                      label: `Yet to be Paid (${allBorrowedSales.filter((b) => !b.paid).length})`,
                     },
                     {
                       key: 'paid',
-                      label: `Paid in Full (${
-                        borrowedLedgerType === 'sales'
-                          ? allBorrowedSales.filter((b) => b.paid).length
-                          : allBorrowedExpenses.filter((b) => b.paid).length
-                      })`,
+                      label: `Paid in Full (${allBorrowedSales.filter((b) => b.paid).length})`,
                     },
                     {
                       key: 'all',
-                      label: `All (${
-                        borrowedLedgerType === 'sales' ? allBorrowedSales.length : allBorrowedExpenses.length
-                      })`,
+                      label: `All (${allBorrowedSales.length})`,
                     },
                   ] as const
                 ).map((tab) => (
@@ -1503,9 +1537,9 @@ export function BeginningEntry() {
                     key={tab.key}
                     type="button"
                     onClick={() => setBorrowedFilter(tab.key)}
-                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                       borrowedFilter === tab.key
-                        ? 'bg-ink text-canvas'
+                        ? 'bg-brand text-white'
                         : 'bg-canvas text-muted hover:text-ink border border-border'
                     }`}
                   >
@@ -1515,134 +1549,189 @@ export function BeginningEntry() {
               </div>
             </div>
 
-            {borrowedLedgerType === 'sales' ? (
-              filteredBorrowed.length === 0 ? (
-                <div className="p-8 text-center text-muted text-sm">
-                  {borrowedFilter === 'unpaid'
-                    ? 'No unpaid borrowed sales! All credit sales have been settled.'
-                    : 'No borrowed sales found for this filter.'}
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-canvas border-b border-border">
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                          Date
-                        </th>
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                          Debtor / Note
-                        </th>
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                          Eggs Borrowed
-                        </th>
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                          Total / Paid / Left
-                        </th>
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                          Status
-                        </th>
-                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                          Action
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border text-sm">
-                      {filteredBorrowed.map((ev) => {
-                        const tot = Number(ev.amount ?? 0)
-                        const paidAmt = ev.amount_paid != null ? Number(ev.amount_paid) : ev.paid ? tot : 0
-                        const remAmt = Math.max(0, Number((tot - paidAmt).toFixed(2)))
-                        const isPartial = !ev.paid && paidAmt > 0
-                        return (
-                          <tr key={ev.id} className="hover:bg-canvas/50 transition-colors">
-                            <td className="py-3.5 px-4 whitespace-nowrap text-muted tabular-nums">
-                              {formatDate(ev.business_date)}
-                            </td>
-                            <td className="py-3.5 px-4 font-medium text-ink">
-                              {ev.note || 'Borrowed sale'}
-                              <span className="block text-xs text-muted font-normal">
-                                Logged by {ev.user_name || `User #${ev.user_id}`}
+            {filteredBorrowed.length === 0 ? (
+              <div className="p-8 text-center text-muted text-sm">
+                {borrowedFilter === 'unpaid'
+                  ? 'No unpaid borrowed records! All credit sales and borrowed money have been settled.'
+                  : 'No borrowed records found for this filter.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-canvas border-b border-border">
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                        Date
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                        Debtor / Note
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                        Eggs / Money Borrowed
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
+                        Total / Paid / Left
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                        Status
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border text-sm">
+                    {filteredBorrowed.map((ev) => {
+                      const tot = Number(ev.amount ?? 0)
+                      const paidAmt = ev.amount_paid != null ? Number(ev.amount_paid) : ev.paid ? tot : 0
+                      const remAmt = Math.max(0, Number((tot - paidAmt).toFixed(2)))
+                      const isPartial = !ev.paid && paidAmt > 0
+                      return (
+                        <tr key={ev.id} className="hover:bg-canvas/50 transition-colors">
+                          <td className="py-3.5 px-4 whitespace-nowrap text-muted tabular-nums">
+                            {formatDate(ev.business_date)}
+                          </td>
+                          <td className="py-3.5 px-4 font-medium text-ink">
+                            {ev.note || (ev.eggs === 0 ? 'Borrowed Money' : 'Borrowed sale')}
+                            <span className="block text-xs text-muted font-normal">
+                              Logged by {ev.user_name || `User #${ev.user_id}`}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                            {ev.eggs === 0 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-canvas text-ink border border-border">
+                                Money Only (No Eggs)
                               </span>
-                            </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
-                              {formatEggs(ev.eggs, perCrate)}{' '}
-                              <span className="text-xs text-muted">({ev.eggs} eggs)</span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap">
-                              <span className="font-bold text-ink block">{formatMoney(tot)}</span>
-                              {paidAmt > 0 && (
-                                <span className="text-xs text-success block">
-                                  Paid: {formatMoney(paidAmt)}
-                                </span>
-                              )}
-                              {remAmt > 0 && (
-                                <span className="text-xs text-warn block">
-                                  Left: {formatMoney(remAmt)}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              {ev.paid ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
-                                  <CheckCircle2 size={12} />
-                                  Paid in Full
-                                </span>
-                              ) : isPartial ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                  <Clock size={12} />
-                                  Paid in Bits ({formatMoney(paidAmt)})
-                                </span>
+                            ) : (
+                              <>
+                                {formatEggs(ev.eggs, perCrate)}{' '}
+                                <span className="text-xs text-muted">({ev.eggs} eggs)</span>
+                              </>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap">
+                            <span className="font-bold text-ink block">{formatMoney(tot)}</span>
+                            {paidAmt > 0 && (
+                              <span className="text-xs text-success block">
+                                Paid: {formatMoney(paidAmt)}
+                              </span>
+                            )}
+                            {remAmt > 0 && (
+                              <span className="text-xs text-warn block">
+                                Left: {formatMoney(remAmt)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {ev.paid ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
+                                <CheckCircle2 size={12} />
+                                Paid in Full
+                              </span>
+                            ) : isPartial ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
+                                <Clock size={12} />
+                                Paid in Bits ({formatMoney(paidAmt)})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
+                                <Clock size={12} />
+                                Yet to be Paid
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              {!ev.paid ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openSalePaymentModal(ev)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+                                >
+                                  <CheckCircle2 size={14} />
+                                  Mark as Paid / In Bits
+                                </button>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                  <Clock size={12} />
-                                  Yet to be Paid
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                {!ev.paid ? (
+                                <>
                                   <button
                                     type="button"
                                     onClick={() => openSalePaymentModal(ev)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-brand/30 bg-brand/10 text-brand hover:bg-brand/20 text-xs font-semibold transition-colors"
                                   >
-                                    <CheckCircle2 size={14} />
-                                    Pay / In Bits
+                                    Adjust / Fix
                                   </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => openSalePaymentModal(ev)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-brand/30 bg-brand/10 text-brand hover:bg-brand/20 text-xs font-semibold transition-colors"
-                                    >
-                                      Adjust / Fix
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => markUnpaidMutation.mutate(ev.id)}
-                                      disabled={markUnpaidMutation.isPending}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-muted hover:text-ink text-xs font-medium transition-colors"
-                                      title="Revert status to Unpaid"
-                                    >
-                                      <RotateCcw size={12} />
-                                      Unpay
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            ) : filteredBorrowedExpenses.length === 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => markUnpaidMutation.mutate(ev.id)}
+                                    disabled={markUnpaidMutation.isPending}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-muted hover:text-ink text-xs font-medium transition-colors"
+                                    title="Revert status to Unpaid"
+                                  >
+                                    <RotateCcw size={12} />
+                                    Mark Unpaid
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* SECTION 5: Borrowed Expenses Management (Admin Only) */}
+          <div className="card overflow-hidden">
+            <div className="p-4 sm:px-6 sm:py-4 border-b border-border bg-warn-bg/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-title-section text-ink flex items-center gap-2">
+                  <Clock size={18} className="text-warn" />
+                  5. Borrowed Expenses Management (Admin Only)
+                </h2>
+                <p className="text-xs text-muted">
+                  Borrowed expenses sit here and are <strong>not subtracted</strong> from Money We Have until you click <strong>Mark as Paid / In Bits</strong> ({formatMoney(unpaidBorrowedExpensesTotal)} unpaid).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    {
+                      key: 'unpaid',
+                      label: `Unpaid (Not Deducted) (${allBorrowedExpenses.filter((b) => !b.paid).length})`,
+                    },
+                    {
+                      key: 'paid',
+                      label: `Paid (Deducted) (${allBorrowedExpenses.filter((b) => b.paid).length})`,
+                    },
+                    {
+                      key: 'all',
+                      label: `All Borrowed Expenses (${allBorrowedExpenses.length})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setBorrowedExpenseFilter(tab.key)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                      borrowedExpenseFilter === tab.key
+                        ? 'bg-brand text-white'
+                        : 'bg-card text-muted hover:text-ink border border-border'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredBorrowedExpenses.length === 0 ? (
               <div className="p-8 text-center text-muted text-sm">
-                {borrowedFilter === 'unpaid'
+                {borrowedExpenseFilter === 'unpaid'
                   ? 'No unpaid borrowed expenses! All borrowed expenses have been settled.'
                   : 'No borrowed expenses found for this filter.'}
               </div>
@@ -1655,7 +1744,10 @@ export function BeginningEntry() {
                         Date
                       </th>
                       <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Expense Item
+                        Item / Description
+                      </th>
+                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                        Recorded By
                       </th>
                       <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
                         Quantity
@@ -1667,7 +1759,7 @@ export function BeginningEntry() {
                         Status
                       </th>
                       <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                        Action
+                        Admin Action
                       </th>
                     </tr>
                   </thead>
@@ -1682,11 +1774,14 @@ export function BeginningEntry() {
                           <td className="py-3.5 px-4 whitespace-nowrap text-muted tabular-nums">
                             {formatDate(exp.business_date)}
                           </td>
-                          <td className="py-3.5 px-4 font-medium text-ink">
+                          <td className="py-3.5 px-4 font-semibold text-ink">
                             {exp.name}
                             <span className="block text-xs text-muted font-normal capitalize">
-                              {exp.category} · Logged by {exp.created_by_name || `User #${exp.created_by}`}
+                              {exp.category}
                             </span>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap text-muted">
+                            {exp.created_by_name || `User #${exp.created_by}`}
                           </td>
                           <td className="py-3.5 px-4 whitespace-nowrap text-muted">
                             {exp.quantity || '—'}
@@ -1708,7 +1803,7 @@ export function BeginningEntry() {
                             {exp.paid ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
                                 <CheckCircle2 size={12} />
-                                Paid (Subtracted)
+                                Paid (Deducted)
                               </span>
                             ) : isPartial ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
@@ -1718,7 +1813,7 @@ export function BeginningEntry() {
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
                                 <Clock size={12} />
-                                Unpaid
+                                Borrowed (Unpaid)
                               </span>
                             )}
                           </td>
@@ -1731,7 +1826,7 @@ export function BeginningEntry() {
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white text-xs font-semibold hover:opacity-90 transition-opacity"
                                 >
                                   <CheckCircle2 size={14} />
-                                  Pay / In Bits
+                                  Mark as Paid / In Bits
                                 </button>
                               ) : (
                                 <>
@@ -1750,7 +1845,7 @@ export function BeginningEntry() {
                                     title="Revert status to Unpaid"
                                   >
                                     <RotateCcw size={12} />
-                                    Unpay
+                                    Revert Unpaid
                                   </button>
                                 </>
                               )}

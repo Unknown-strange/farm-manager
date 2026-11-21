@@ -126,18 +126,20 @@ def create_event(
     total_eggs = payload.eggs
     if total_eggs is None and payload.crates is not None:
         total_eggs = payload.crates * per_crate
+    if total_eggs is None:
+        total_eggs = 0
 
     total_amount = payload.amount
     if payload.type == "sold":
         if payload.crates is not None and payload.price_per_crate is not None:
             total_amount = round(Decimal(payload.crates) * Decimal(payload.price_per_crate), 2)
-        elif total_eggs is not None and payload.price_per_egg is not None:
+        elif total_eggs > 0 and payload.price_per_egg is not None:
             total_amount = round(Decimal(total_eggs) * Decimal(payload.price_per_egg), 2)
 
-    exclude_from_stock = bool(payload.exclude_from_stock) if can_edit_all else False
+    exclude_from_stock = True if total_eggs == 0 else (bool(payload.exclude_from_stock) if can_edit_all else False)
 
-    # Stock feasibility check for egg deductions (unless historical debt entry excluded from current physical stock)
-    if payload.type == "sold" and not exclude_from_stock:
+    # Stock feasibility check for egg deductions (unless historical debt entry or money-only loan excluded from current physical stock)
+    if payload.type == "sold" and not exclude_from_stock and total_eggs > 0:
         assert_stock_non_negative(db, target_date, -total_eggs)
 
     is_borrowed = bool(payload.is_borrowed) if payload.type == "sold" else False

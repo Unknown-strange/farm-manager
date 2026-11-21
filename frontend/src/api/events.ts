@@ -57,6 +57,7 @@ export interface CreateEventPayload {
   amount?: number | null
   is_borrowed?: boolean
   exclude_from_stock?: boolean
+  deduct_from_present_money?: boolean
   business_date?: string
   note?: string
 }

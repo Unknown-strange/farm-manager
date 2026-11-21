@@ -21,6 +21,23 @@ def _event_paid_amount_expr():
     )
 
 
+def _event_net_cash_effect_expr():
+    """Net effect of an EggEvent on Money We Have:
+    - For egg sales (eggs > 0): +paid_amount
+    - For money borrowed from us (eggs == 0, is_borrowed == True): (amount_paid - amount),
+      meaning it reduces Money We Have by `amount` when borrowed, and increases Money We Have
+      by each bit paid as it is repaid."""
+    paid_expr = _event_paid_amount_expr()
+    return case(
+        (EggEvent.type != "sold", Decimal("0.00")),
+        (
+            and_(EggEvent.is_borrowed.is_(True), EggEvent.eggs == 0),
+            paid_expr - func.coalesce(EggEvent.amount, 0),
+        ),
+        else_=paid_expr,
+    )
+
+
 def _event_unpaid_amount_expr():
     """Remaining unpaid balance for a borrowed sold EggEvent."""
     return case(
@@ -174,11 +191,12 @@ def get_reconciliation_adjustments(
 
 
 def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = None) -> Decimal:
-    """Calculates all-time paid sales revenue minus all-time non-voided paid expenses (excluding beginning_money),
+    """Calculates all-time paid sales revenue (and net cash lent/repaid for money-only loans)
+    minus all-time non-voided paid expenses (excluding beginning_money),
     corrected by reconciled actual figures on locked days, optionally restricted to dates <= up_to_date."""
     sales_stmt = select(
         func.coalesce(
-            func.sum(_event_paid_amount_expr()),
+            func.sum(_event_net_cash_effect_expr()),
             0,
         )
     ).where(EggEvent.voided.is_(False))

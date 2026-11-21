@@ -1081,6 +1081,54 @@ def test_partial_payments_in_bits_for_sales_and_expenses_and_locked_days(client,
     ps4 = client.get(f"/summary/period?period=all&date={d}", headers=admin_headers).json()
     assert float(ps4["money_left_present"]) == 950.00  # 1000 + 100 (sale bit) - 150 (expense bit) = 950.00
 
+    # 5. Log JUST MONEY BORROWED (0 eggs) on an open day:
+    # Should immediately REDUCE Money We Have by 250.00 (950.00 -> 700.00),
+    # and as they pay in bits, Money We Have INCREASES by each bit paid!
+    d2 = "2026-11-16"
+    money_loan_res = client.post(
+        "/events",
+        json={
+            "type": "sold",
+            "eggs": 0,
+            "amount": 250.00,
+            "is_borrowed": True,
+            "business_date": d2,
+            "note": "Cash borrowed by Yaw",
+        },
+        headers=admin_headers,
+    )
+    assert money_loan_res.status_code == 201
+    loan_id = money_loan_res.json()["id"]
+    assert money_loan_res.json()["eggs"] == 0
+    assert money_loan_res.json()["exclude_from_stock"] is True
+    assert float(money_loan_res.json()["amount_remaining"]) == 250.00
+
+    # Immediately after lending GH₵ 250.00: Money We Have drops from 950.00 to 700.00
+    ps_before_repay = client.get(f"/summary/period?period=all&date={d2}", headers=admin_headers).json()
+    assert float(ps_before_repay["money_left_present"]) == 700.00  # 950 - 250 = 700.00
+
+    # Yaw pays GH₵ 100.00 in bits -> Money We Have increases from 700.00 to 800.00
+    pay_loan_bit = client.post(
+        f"/events/{loan_id}/pay",
+        json={"amount": 100.00, "note": "Yaw partial repayment"},
+        headers=admin_headers,
+    )
+    assert pay_loan_bit.status_code == 200
+    assert float(pay_loan_bit.json()["amount_paid"]) == 100.00
+    assert float(pay_loan_bit.json()["amount_remaining"]) == 150.00
+
+    ps5 = client.get(f"/summary/period?period=all&date={d2}", headers=admin_headers).json()
+    assert float(ps5["money_left_present"]) == 800.00  # 700 + 100 = 800.00
+    assert ps5["closing_eggs"] == 440  # Egg stock completely unaffected by money-only loan
+
+    # Yaw pays the remaining GH₵ 150.00 -> Money We Have increases from 800.00 back to 950.00
+    pay_loan_rest = client.post(f"/events/{loan_id}/pay", headers=admin_headers)
+    assert pay_loan_rest.status_code == 200
+    assert pay_loan_rest.json()["paid"] is True
+    ps6 = client.get(f"/summary/period?period=all&date={d2}", headers=admin_headers).json()
+    assert float(ps6["money_left_present"]) == 950.00  # 800 + 150 = 950.00
+
+
 
 
 

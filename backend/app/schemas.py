@@ -38,13 +38,14 @@ class MeResponse(BaseModel):
 
 class EventCreate(BaseModel):
     type: str = Field(..., pattern="^(received|sold|cracked)$")
-    eggs: Optional[int] = Field(None, gt=0)
+    eggs: Optional[int] = Field(None, ge=0)
     crates: Optional[int] = Field(None, gt=0)
     price_per_crate: Optional[Decimal] = Field(None, ge=0)
     price_per_egg: Optional[Decimal] = Field(None, ge=0)
     amount: Optional[Decimal] = Field(None, ge=0)
     is_borrowed: bool = False
     exclude_from_stock: bool = False
+    deduct_from_present_money: bool = False
     business_date: Optional[date] = None
     note: Optional[str] = None
 
@@ -54,7 +55,7 @@ class EventCreate(BaseModel):
             if self.crates is not None and self.price_per_crate is not None:
                 computed = round(Decimal(self.crates) * Decimal(self.price_per_crate), 2)
                 self.amount = computed
-            elif self.eggs is not None and self.price_per_egg is not None:
+            elif self.eggs is not None and self.eggs > 0 and self.price_per_egg is not None:
                 computed = round(Decimal(self.eggs) * Decimal(self.price_per_egg), 2)
                 self.amount = computed
             if self.amount is None:
@@ -72,7 +73,16 @@ class EventCreate(BaseModel):
                 raise ValueError("Only sold events can be marked as borrowed")
 
         if self.eggs is None and self.crates is None:
-            raise ValueError("Either 'eggs' or 'crates' must be provided")
+            if self.type == "sold" and self.is_borrowed and self.amount is not None:
+                self.eggs = 0
+                self.exclude_from_stock = True
+            else:
+                raise ValueError("Either 'eggs' or 'crates' must be provided")
+
+        if self.eggs == 0 and self.crates is None:
+            if not (self.type == "sold" and self.is_borrowed):
+                raise ValueError("Eggs must be greater than 0 unless logging borrowed money")
+            self.exclude_from_stock = True
 
         return self
 

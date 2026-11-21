@@ -50,6 +50,17 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN exclude_from_stock BOOLEAN NOT NULL DEFAULT FALSE"))
                 if "amount_paid" not in cols:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN amount_paid NUMERIC(12, 2) NULL"))
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE egg_events DROP CONSTRAINT IF EXISTS check_event_eggs_positive"))
+                    conn.execute(
+                        text(
+                            "ALTER TABLE egg_events ADD CONSTRAINT check_event_eggs_positive "
+                            "CHECK (eggs >= 0)"
+                        )
+                    )
+            except Exception as exc:
+                logger.debug("EggEvent constraint update skipped: %s", exc)
         if "users" in table_names:
             u_cols = {c["name"] for c in insp.get_columns("users")}
             with engine.begin() as conn:
