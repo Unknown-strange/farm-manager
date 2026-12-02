@@ -241,6 +241,10 @@ export function Dashboard() {
                         <Lock size={12} />
                         {book.reconciled ? 'Reconciled & Locked' : 'Day Locked'}
                       </span>
+                    ) : book.has_manual_adjustments ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-tint text-brand border border-brand/30">
+                        Manually Adjusted
+                      </span>
                     ) : (
                       <span className="badge-neutral">Open Shift</span>
                     )}
@@ -268,7 +272,17 @@ export function Dashboard() {
                     </div>
 
                     <div className="px-6 py-3.5 flex items-center justify-between text-body-default">
-                      <span className="text-intake font-medium">(+) Eggs gotten today</span>
+                      <div>
+                        <span className="text-intake font-medium">(+) Eggs gotten today</span>
+                        {book.has_manual_adjustments &&
+                          book.actual_received_eggs != null &&
+                          book.recorded_gotten != null &&
+                          book.actual_received_eggs !== book.recorded_gotten && (
+                            <span className="block text-xs font-normal text-brand mt-0.5">
+                              ★ Manually adjusted (recorded: {formatEggs(book.recorded_gotten, perCrate)})
+                            </span>
+                          )}
+                      </div>
                       <span className="font-semibold text-intake tabular-nums">
                         + {formatEggs(book.gotten, perCrate)}{' '}
                         <span className="text-xs text-muted font-normal">({book.gotten} eggs)</span>
@@ -284,7 +298,17 @@ export function Dashboard() {
                     </div>
 
                     <div className="px-6 py-3.5 flex items-center justify-between text-body-default">
-                      <span className="text-success font-medium">(-) Eggs sold</span>
+                      <div>
+                        <span className="text-success font-medium">(-) Eggs sold</span>
+                        {book.has_manual_adjustments &&
+                          book.actual_sold_eggs != null &&
+                          book.recorded_sold != null &&
+                          book.actual_sold_eggs !== book.recorded_sold && (
+                            <span className="block text-xs font-normal text-brand mt-0.5">
+                              ★ Manually adjusted (recorded: {formatEggs(book.recorded_sold, perCrate)})
+                            </span>
+                          )}
+                      </div>
                       <span className="font-semibold text-success tabular-nums">
                         - {formatEggs(book.sold, perCrate)}{' '}
                         <span className="text-xs text-muted font-normal">({book.sold} eggs)</span>
@@ -359,11 +383,20 @@ export function Dashboard() {
                     <div className="px-6 py-3.5 flex items-center justify-between text-body-default">
                       <div>
                         <span className="text-ink font-medium">Total Expenses / Spent</span>
-                        <span className="block text-helper-xs text-muted">
-                          {Number(book.cash_spent ?? 0) > 0 && Number(book.borrowed_expenses_unpaid ?? 0) > 0
-                            ? `Cash: ${formatMoney(Number(book.cash_spent))} · Credit: ${formatMoney(Number(book.borrowed_expenses_unpaid))}`
-                            : 'All operational costs incurred today'}
-                        </span>
+                        {book.has_manual_adjustments &&
+                        book.actual_expenses != null &&
+                        book.recorded_expenses != null &&
+                        Number(book.actual_expenses) !== Number(book.recorded_expenses) ? (
+                          <span className="block text-xs font-normal text-brand mt-0.5">
+                            ★ Manually adjusted (recorded: {formatMoney(Number(book.recorded_expenses))})
+                          </span>
+                        ) : (
+                          <span className="block text-helper-xs text-muted">
+                            {Number(book.cash_spent ?? 0) > 0 && Number(book.borrowed_expenses_unpaid ?? 0) > 0
+                              ? `Cash: ${formatMoney(Number(book.cash_spent))} · Credit: ${formatMoney(Number(book.borrowed_expenses_unpaid))}`
+                              : 'All operational costs incurred today'}
+                          </span>
+                        )}
                       </div>
                       <span className="font-semibold text-danger tabular-nums">
                         - {formatMoney(Number(book.total_expenses))}

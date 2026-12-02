@@ -72,6 +72,104 @@ export function BeginningEntry() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [unlockConfirmOpen, setUnlockConfirmOpen] = useState(false)
 
+  // Per-day manual adjustment state (Received Eggs, Sold Eggs & Expenses)
+  const [adjustDate, setAdjustDate] = useState<string>(initialReconcileDate)
+  const [adjReceivedEggsOverride, setAdjReceivedEggsOverride] = useState<number | null>(null)
+  const [adjSoldEggsOverride, setAdjSoldEggsOverride] = useState<number | null>(null)
+  const [adjExpensesInput, setAdjExpensesInput] = useState<string>('')
+
+  useEffect(() => {
+    setAdjReceivedEggsOverride(null)
+    setAdjSoldEggsOverride(null)
+    setAdjExpensesInput('')
+  }, [adjustDate])
+
+  const { data: adjClosing, isLoading: isAdjClosingLoading } = useQuery({
+    queryKey: ['closing', adjustDate],
+    queryFn: () => closingsApi.getClosing(adjustDate),
+  })
+
+  const { data: adjDailyBook } = useQuery({
+    queryKey: ['daily-book', adjustDate],
+    queryFn: () => summaryApi.getDailyBook(adjustDate),
+  })
+
+  const adjRecordedReceived = adjClosing?.recorded_received_eggs ?? adjDailyBook?.recorded_gotten ?? adjDailyBook?.gotten ?? 0
+  const adjRecordedSold = adjClosing?.recorded_sold_eggs ?? adjDailyBook?.recorded_sold ?? adjDailyBook?.sold ?? 0
+  const adjRecordedExpenses = Number(adjClosing?.recorded_expenses ?? adjDailyBook?.recorded_expenses ?? adjDailyBook?.total_expenses ?? 0)
+
+  const adjEffectiveReceived = adjReceivedEggsOverride ?? adjClosing?.actual_received_eggs ?? adjRecordedReceived
+  const adjEffectiveSold = adjSoldEggsOverride ?? adjClosing?.actual_sold_eggs ?? adjRecordedSold
+  const adjEffectiveExpenses =
+    adjExpensesInput !== ''
+      ? Number(adjExpensesInput)
+      : (adjClosing?.actual_expenses != null ? Number(adjClosing.actual_expenses) : adjRecordedExpenses)
+
+  const adjOpeningEggs = adjDailyBook?.opening ?? 0
+  const adjProjectedClosing = adjOpeningEggs + adjEffectiveReceived - adjEffectiveSold
+  const adjDayRevenue = Number(adjDailyBook?.revenue ?? 0)
+  const adjProjectedNetCash = Number((adjDayRevenue - (Number.isNaN(adjEffectiveExpenses) ? 0 : adjEffectiveExpenses)).toFixed(2))
+
+  const adjDiffReceived = adjEffectiveReceived - adjRecordedReceived
+  const adjDiffSold = adjEffectiveSold - adjRecordedSold
+  const adjDiffExpenses = Number(((Number.isNaN(adjEffectiveExpenses) ? 0 : adjEffectiveExpenses) - adjRecordedExpenses).toFixed(2))
+
+  const saveDayAdjustmentsMutation = useMutation({
+    mutationFn: () => {
+      const parsedExp = Number.isNaN(adjEffectiveExpenses) ? 0 : adjEffectiveExpenses
+      if (parsedExp < 0) {
+        throw new Error('Expenses cannot be negative')
+      }
+      return closingsApi.saveManualAdjustments(adjustDate, {
+        actual_received_eggs: adjEffectiveReceived,
+        actual_sold_eggs: adjEffectiveSold,
+        actual_expenses: Number(parsedExp.toFixed(2)),
+      })
+    },
+    onSuccess: () => {
+      toast(`Updated Received Eggs, Sold Eggs & Expenses for ${formatDate(adjustDate)}!`, 'success')
+      setAdjReceivedEggsOverride(null)
+      setAdjSoldEggsOverride(null)
+      setAdjExpensesInput('')
+      queryClient.invalidateQueries({ queryKey: ['closing'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-book'] })
+      queryClient.invalidateQueries({ queryKey: ['summary'] })
+      queryClient.invalidateQueries({ queryKey: ['period-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['reports'] })
+      queryClient.invalidateQueries({ queryKey: ['settings'] })
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { detail?: string } }; message?: string })?.response?.data
+          ?.detail ||
+        (err as { message?: string })?.message ||
+        'Failed to save day changes'
+      toast(msg, 'error')
+    },
+  })
+
+  const resetDayAdjustmentsMutation = useMutation({
+    mutationFn: () => closingsApi.resetManualAdjustments(adjustDate),
+    onSuccess: () => {
+      toast(`Reset ${formatDate(adjustDate)} back to recorded staff entries.`, 'info')
+      setAdjReceivedEggsOverride(null)
+      setAdjSoldEggsOverride(null)
+      setAdjExpensesInput('')
+      queryClient.invalidateQueries({ queryKey: ['closing'] })
+      queryClient.invalidateQueries({ queryKey: ['daily-book'] })
+      queryClient.invalidateQueries({ queryKey: ['summary'] })
+      queryClient.invalidateQueries({ queryKey: ['period-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['reports'] })
+      queryClient.invalidateQueries({ queryKey: ['settings'] })
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        'Failed to reset day adjustments'
+      toast(msg, 'error')
+    },
+  })
+
   useEffect(() => {
     setCountedEggsOverride(null)
     setActualRevenueInput('')
@@ -114,6 +212,7 @@ export function BeginningEntry() {
     mutationFn: () =>
       closingsApi.closeDay(reconcileDate, {
         counted_eggs: countedEggs,
+        actual_received_eggs: closing?.actual_received_eggs ?? undefined,
         actual_revenue: actualRevenue,
         actual_expenses: actualExpenses,
         actual_sold_eggs: actualSoldEggs,
@@ -431,6 +530,7 @@ export function BeginningEntry() {
   })
 
   // 4. Borrowed status management (Mark as Paid / Pay in Bits / Revert to Unpaid)
+  const [borrowedLedgerType, setBorrowedLedgerType] = useState<'sales' | 'expenses'>('sales')
   const [borrowedFilter, setBorrowedFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
   const [borrowedExpenseFilter, setBorrowedExpenseFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid')
   const [paymentModalTarget, setPaymentModalTarget] = useState<PaymentModalTarget | null>(null)
@@ -520,6 +620,8 @@ export function BeginningEntry() {
 
   const allBorrowedExpenses: Expense[] = allTimeSummary?.borrowed_expenses ?? []
   const filteredBorrowedExpenses = allBorrowedExpenses.filter((exp) => {
+    if (borrowedFilter === 'unpaid') return !exp.paid
+    if (borrowedFilter === 'paid') return Boolean(exp.paid)
     if (borrowedExpenseFilter === 'unpaid') return !exp.paid
     if (borrowedExpenseFilter === 'paid') return Boolean(exp.paid)
     return true
@@ -788,6 +890,242 @@ export function BeginningEntry() {
                 )}
               </button>
             </div>
+          </div>
+
+          {/* SECTION 1B: Edit a Particular Day (Received Eggs, Sold Eggs & Expenses) */}
+          <div className="card overflow-hidden">
+            <div className="p-4 sm:px-6 sm:py-5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-canvas/40">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-title-section text-ink flex items-center gap-2">
+                    <Sliders size={18} className="text-brand" />
+                    Edit a Particular Day (Received Eggs, Sold Eggs &amp; Expenses)
+                  </h2>
+                  {adjClosing?.has_manual_adjustments && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-tint text-brand border border-brand/30">
+                      Manually Adjusted
+                    </span>
+                  )}
+                  {adjClosing?.locked && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
+                      <Lock size={11} />
+                      Day Locked
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted">
+                  Choose any date to directly update <strong>Received Eggs</strong>, <strong>Sold Eggs</strong>, and <strong>Expenses</strong>. Changes automatically recalculate Dashboard, End of Day, Money We Have, Reports, and opening stock for all following days.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <label className="text-xs text-muted font-medium whitespace-nowrap">Select Day:</label>
+                <DatePicker value={adjustDate} onChange={setAdjustDate} max={today} />
+              </div>
+            </div>
+
+            {isAdjClosingLoading ? (
+              <div className="p-8 flex items-center justify-center text-muted gap-2">
+                <Loader2 size={18} className="animate-spin" />
+                <span>Loading figures for {formatDate(adjustDate)}...</span>
+              </div>
+            ) : (
+              <div className="p-5 sm:p-6 space-y-5">
+                {adjClosing?.locked && adjClosing?.counted_eggs != null && (
+                  <div className="p-3 rounded-lg bg-warn-bg/50 border border-warn/30 text-xs text-ink flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-warn flex-shrink-0 mt-0.5" />
+                    <span>
+                      This day is currently locked with a physical storeroom count of{' '}
+                      <strong>{formatEggs(adjClosing.counted_eggs, perCrate)}</strong>. Adjusting Received/Sold eggs updates the day&apos;s totals and reports, while the locked physical count remains the storeroom anchor unless unlocked below.
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  {/* Card 1: Received Eggs */}
+                  <div className="p-4 rounded-lg border border-border bg-canvas/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                          <Package size={14} className="text-intake" />
+                          Received Eggs
+                        </span>
+                        <p className="text-[11px] text-muted mt-0.5">
+                          Recorded: <strong className="text-ink">{formatEggs(adjRecordedReceived, perCrate)}</strong> ({adjRecordedReceived})
+                        </p>
+                      </div>
+                      {adjDiffReceived !== 0 && (
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            adjDiffReceived > 0 ? 'bg-success-bg text-success' : 'bg-warn-bg text-warn'
+                          }`}
+                        >
+                          {adjDiffReceived > 0 ? `+${adjDiffReceived}` : adjDiffReceived} eggs
+                        </span>
+                      )}
+                    </div>
+
+                    <EggQuantityInput
+                      value={adjEffectiveReceived}
+                      onChange={setAdjReceivedEggsOverride}
+                      perCrate={perCrate}
+                    />
+                  </div>
+
+                  {/* Card 2: Sold Eggs */}
+                  <div className="p-4 rounded-lg border border-border bg-canvas/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                          <Egg size={14} className="text-success" />
+                          Sold Eggs
+                        </span>
+                        <p className="text-[11px] text-muted mt-0.5">
+                          Recorded: <strong className="text-ink">{formatEggs(adjRecordedSold, perCrate)}</strong> ({adjRecordedSold})
+                        </p>
+                      </div>
+                      {adjDiffSold !== 0 && (
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            adjDiffSold > 0 ? 'bg-success-bg text-success' : 'bg-warn-bg text-warn'
+                          }`}
+                        >
+                          {adjDiffSold > 0 ? `+${adjDiffSold}` : adjDiffSold} eggs
+                        </span>
+                      )}
+                    </div>
+
+                    <EggQuantityInput
+                      value={adjEffectiveSold}
+                      onChange={setAdjSoldEggsOverride}
+                      perCrate={perCrate}
+                    />
+                  </div>
+
+                  {/* Card 3: Expenses (GH₵) */}
+                  <div className="p-4 rounded-lg border border-border bg-canvas/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-ink flex items-center gap-1.5">
+                          <Wallet size={14} className="text-danger" />
+                          Expenses (GH₵)
+                        </span>
+                        <p className="text-[11px] text-muted mt-0.5">
+                          Recorded: <strong className="text-ink">{formatMoney(adjRecordedExpenses)}</strong>
+                        </p>
+                      </div>
+                      {adjDiffExpenses !== 0 && (
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            adjDiffExpenses > 0 ? 'bg-danger-bg text-danger' : 'bg-success-bg text-success'
+                          }`}
+                        >
+                          {adjDiffExpenses > 0 ? `+${formatMoney(adjDiffExpenses)}` : `−${formatMoney(Math.abs(adjDiffExpenses))}`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-muted">
+                        GH₵
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={
+                          adjExpensesInput !== ''
+                            ? adjExpensesInput
+                            : adjClosing?.actual_expenses != null
+                              ? String(adjClosing.actual_expenses)
+                              : String(adjRecordedExpenses)
+                        }
+                        onChange={(e) => setAdjExpensesInput(e.target.value)}
+                        placeholder={String(adjRecordedExpenses)}
+                        className="input-base pl-12 text-lg font-bold tabular-nums w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Impact Preview Strip */}
+                <div className="p-4 rounded-lg bg-brand-tint/40 border border-brand/20 grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+                  <div>
+                    <span className="text-[11px] uppercase tracking-wider font-semibold text-muted block">
+                      Opening Stock ({formatDate(adjustDate)})
+                    </span>
+                    <span className="text-sm font-bold text-ink tabular-nums">
+                      {formatEggs(adjOpeningEggs, perCrate)} ({adjOpeningEggs} eggs)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] uppercase tracking-wider font-semibold text-muted block">
+                      Projected Closing Stock
+                    </span>
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        adjProjectedClosing < 0 ? 'text-danger' : 'text-ink'
+                      }`}
+                    >
+                      {formatEggs(adjProjectedClosing, perCrate)} ({adjProjectedClosing} eggs)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] uppercase tracking-wider font-semibold text-muted block">
+                      Projected Net Cash (Rev − Exp)
+                    </span>
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        adjProjectedNetCash >= 0 ? 'text-success' : 'text-danger'
+                      }`}
+                    >
+                      {formatMoney(adjProjectedNetCash)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-1">
+                  {adjClosing?.has_manual_adjustments && (
+                    <button
+                      type="button"
+                      onClick={() => resetDayAdjustmentsMutation.mutate()}
+                      disabled={resetDayAdjustmentsMutation.isPending || saveDayAdjustmentsMutation.isPending}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md border border-border bg-card text-muted hover:text-ink font-semibold text-xs transition-colors"
+                    >
+                      {resetDayAdjustmentsMutation.isPending ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" />
+                          Resetting...
+                        </>
+                      ) : (
+                        <>
+                          <RotateCcw size={14} />
+                          Reset to Recorded
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => saveDayAdjustmentsMutation.mutate()}
+                    disabled={saveDayAdjustmentsMutation.isPending || resetDayAdjustmentsMutation.isPending}
+                    className="btn-primary"
+                  >
+                    {saveDayAdjustmentsMutation.isPending ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin" />
+                        Saving Day Changes...
+                      </>
+                    ) : (
+                      <>
+                        <Save size={16} />
+                        Save Day Changes
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* SECTION 2: Log Borrowed Eggs & Money OR Old Manual Entries */}
@@ -1504,16 +1842,43 @@ export function BeginningEntry() {
             )}
           </div>
 
-          {/* SECTION 4: Borrowed Eggs & Money Ledger — Pay in Bits or Full */}
+          {/* SECTION 4: Borrowed Eggs & Money / Borrowed Expenses Ledger — Pay in Bits or Full */}
           <div className="card overflow-hidden">
-            <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <h2 className="text-title-section text-ink">
-                  4. Borrowed Eggs &amp; Money — Change Status to Paid (or Pay in Bits)
-                </h2>
-                <p className="text-xs text-muted">
-                  When a customer pays their borrowed eggs or borrowed money (in bits or in full), click <strong>Mark as Paid / Pay in Bits</strong> to add it to <strong>Money We Have</strong>.
-                </p>
+            <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h2 className="text-title-section text-ink">
+                    4. Borrowed Sales &amp; Borrowed Expenses — Pay in Bits or Full
+                  </h2>
+                  <p className="text-xs text-muted">
+                    Record partial payments (&ldquo;in bits&rdquo;) or full settlement, or adjust already-entered records so they reflect in <strong>Money We Have</strong>.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBorrowedLedgerType('sales')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      borrowedLedgerType === 'sales'
+                        ? 'bg-brand text-white border-brand'
+                        : 'bg-canvas text-muted border-border hover:text-ink'
+                    }`}
+                  >
+                    Borrowed Sales ({formatMoney(unpaidBorrowedTotal)} unpaid)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBorrowedLedgerType('expenses')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      borrowedLedgerType === 'expenses'
+                        ? 'bg-brand text-white border-brand'
+                        : 'bg-canvas text-muted border-border hover:text-ink'
+                    }`}
+                  >
+                    Borrowed Expenses ({formatMoney(unpaidBorrowedExpensesTotal)} unpaid)
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -1521,15 +1886,25 @@ export function BeginningEntry() {
                   [
                     {
                       key: 'unpaid',
-                      label: `Yet to be Paid (${allBorrowedSales.filter((b) => !b.paid).length})`,
+                      label: `Unpaid / Partial (${
+                        borrowedLedgerType === 'sales'
+                          ? allBorrowedSales.filter((b) => !b.paid).length
+                          : allBorrowedExpenses.filter((b) => !b.paid).length
+                      })`,
                     },
                     {
                       key: 'paid',
-                      label: `Paid in Full (${allBorrowedSales.filter((b) => b.paid).length})`,
+                      label: `Paid in Full (${
+                        borrowedLedgerType === 'sales'
+                          ? allBorrowedSales.filter((b) => b.paid).length
+                          : allBorrowedExpenses.filter((b) => b.paid).length
+                      })`,
                     },
                     {
                       key: 'all',
-                      label: `All (${allBorrowedSales.length})`,
+                      label: `All (${
+                        borrowedLedgerType === 'sales' ? allBorrowedSales.length : allBorrowedExpenses.length
+                      })`,
                     },
                   ] as const
                 ).map((tab) => (
@@ -1549,136 +1924,142 @@ export function BeginningEntry() {
               </div>
             </div>
 
-            {filteredBorrowed.length === 0 ? (
-              <div className="p-8 text-center text-muted text-sm">
-                {borrowedFilter === 'unpaid'
-                  ? 'No unpaid borrowed records! All credit sales and borrowed money have been settled.'
-                  : 'No borrowed records found for this filter.'}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-canvas border-b border-border">
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Date
-                      </th>
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Debtor / Note
-                      </th>
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Eggs / Money Borrowed
-                      </th>
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                        Total / Paid / Left
-                      </th>
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
-                        Status
-                      </th>
-                      <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
-                        Action
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border text-sm">
-                    {filteredBorrowed.map((ev) => {
-                      const tot = Number(ev.amount ?? 0)
-                      const paidAmt = ev.amount_paid != null ? Number(ev.amount_paid) : ev.paid ? tot : 0
-                      const remAmt = Math.max(0, Number((tot - paidAmt).toFixed(2)))
-                      const isPartial = !ev.paid && paidAmt > 0
-                      return (
-                        <tr key={ev.id} className="hover:bg-canvas/50 transition-colors">
-                          <td className="py-3.5 px-4 whitespace-nowrap text-muted tabular-nums">
-                            {formatDate(ev.business_date)}
-                          </td>
-                          <td className="py-3.5 px-4 font-medium text-ink">
-                            {ev.note || (ev.eggs === 0 ? 'Borrowed Money' : 'Borrowed sale')}
-                            <span className="block text-xs text-muted font-normal">
-                              Logged by {ev.user_name || `User #${ev.user_id}`}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
-                            {ev.eggs === 0 ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-canvas text-ink border border-border">
-                                Money Only (No Eggs)
+            {borrowedLedgerType === 'sales' ? (
+              filteredBorrowed.length === 0 ? (
+                <div className="p-8 text-center text-muted text-sm">
+                  {borrowedFilter === 'unpaid'
+                    ? 'No unpaid borrowed sales! All credit sales have been settled.'
+                    : 'No borrowed sales found for this filter.'}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-canvas border-b border-border">
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                          Date
+                        </th>
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                          Debtor / Note
+                        </th>
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                          Eggs / Money Borrowed
+                        </th>
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
+                          Total / Paid / Left
+                        </th>
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted">
+                          Status
+                        </th>
+                        <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-muted text-right">
+                          Action
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-sm">
+                      {filteredBorrowed.map((ev) => {
+                        const tot = Number(ev.amount ?? 0)
+                        const paidAmt = ev.amount_paid != null ? Number(ev.amount_paid) : ev.paid ? tot : 0
+                        const remAmt = Math.max(0, Number((tot - paidAmt).toFixed(2)))
+                        const isPartial = !ev.paid && paidAmt > 0
+                        return (
+                          <tr key={ev.id} className="hover:bg-canvas/50 transition-colors">
+                            <td className="py-3.5 px-4 whitespace-nowrap text-muted tabular-nums">
+                              {formatDate(ev.business_date)}
+                            </td>
+                            <td className="py-3.5 px-4 font-medium text-ink">
+                              {ev.note || (ev.eggs === 0 ? 'Borrowed Money' : 'Borrowed sale')}
+                              <span className="block text-xs text-muted font-normal">
+                                Logged by {ev.user_name || `User #${ev.user_id}`}
                               </span>
-                            ) : (
-                              <>
-                                {formatEggs(ev.eggs, perCrate)}{' '}
-                                <span className="text-xs text-muted">({ev.eggs} eggs)</span>
-                              </>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap">
-                            <span className="font-bold text-ink block">{formatMoney(tot)}</span>
-                            {paidAmt > 0 && (
-                              <span className="text-xs text-success block">
-                                Paid: {formatMoney(paidAmt)}
-                              </span>
-                            )}
-                            {remAmt > 0 && (
-                              <span className="text-xs text-warn block">
-                                Left: {formatMoney(remAmt)}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            {ev.paid ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
-                                <CheckCircle2 size={12} />
-                                Paid in Full
-                              </span>
-                            ) : isPartial ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                <Clock size={12} />
-                                Paid in Bits ({formatMoney(paidAmt)})
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
-                                <Clock size={12} />
-                                Yet to be Paid
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
-                              {!ev.paid ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openSalePaymentModal(ev)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white text-xs font-semibold hover:opacity-90 transition-opacity"
-                                >
-                                  <CheckCircle2 size={14} />
-                                  Mark as Paid / In Bits
-                                </button>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                              {ev.eggs === 0 ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-canvas text-ink border border-border">
+                                  Money Only (No Eggs)
+                                </span>
                               ) : (
                                 <>
+                                  {formatEggs(ev.eggs, perCrate)}{' '}
+                                  <span className="text-xs text-muted">({ev.eggs} eggs)</span>
+                                </>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right tabular-nums whitespace-nowrap">
+                              <span className="font-bold text-ink block">{formatMoney(tot)}</span>
+                              {paidAmt > 0 && (
+                                <span className="text-xs text-success block">
+                                  Paid: {formatMoney(paidAmt)}
+                                </span>
+                              )}
+                              {remAmt > 0 && (
+                                <span className="text-xs text-warn block">
+                                  Left: {formatMoney(remAmt)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              {ev.paid ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success-bg text-success border border-success-border">
+                                  <CheckCircle2 size={12} />
+                                  Paid in Full
+                                </span>
+                              ) : isPartial ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
+                                  <Clock size={12} />
+                                  Paid in Bits ({formatMoney(paidAmt)})
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-warn-bg text-warn border border-warn/40">
+                                  <Clock size={12} />
+                                  Yet to be Paid
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                {!ev.paid ? (
                                   <button
                                     type="button"
                                     onClick={() => openSalePaymentModal(ev)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-brand/30 bg-brand/10 text-brand hover:bg-brand/20 text-xs font-semibold transition-colors"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-success text-white text-xs font-semibold hover:opacity-90 transition-opacity"
                                   >
-                                    Adjust / Fix
+                                    <CheckCircle2 size={14} />
+                                    Mark as Paid / In Bits
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => markUnpaidMutation.mutate(ev.id)}
-                                    disabled={markUnpaidMutation.isPending}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-muted hover:text-ink text-xs font-medium transition-colors"
-                                    title="Revert status to Unpaid"
-                                  >
-                                    <RotateCcw size={12} />
-                                    Mark Unpaid
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openSalePaymentModal(ev)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-brand/30 bg-brand/10 text-brand hover:bg-brand/20 text-xs font-semibold transition-colors"
+                                    >
+                                      Adjust / Fix
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => markUnpaidMutation.mutate(ev.id)}
+                                      disabled={markUnpaidMutation.isPending}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-card text-muted hover:text-ink text-xs font-medium transition-colors"
+                                      title="Revert status to Unpaid"
+                                    >
+                                      <RotateCcw size={12} />
+                                      Mark Unpaid
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : (
+              <div className="p-6 text-center text-muted text-sm">
+                See Section 5 below for Borrowed Expenses Management.
               </div>
             )}
           </div>

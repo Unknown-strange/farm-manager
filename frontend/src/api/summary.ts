@@ -37,10 +37,13 @@ export interface DailyBookSummary {
   net_margin: string | number
   projected_net_margin?: string | number
   locked: boolean
+  has_manual_adjustments?: boolean
   counted_eggs?: number | null
+  actual_received_eggs?: number | null
   actual_revenue?: string | number | null
   actual_expenses?: string | number | null
   actual_sold_eggs?: number | null
+  recorded_gotten?: number | null
   recorded_revenue?: string | number | null
   recorded_expenses?: string | number | null
   recorded_sold?: number | null

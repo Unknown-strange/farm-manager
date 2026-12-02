@@ -1,6 +1,6 @@
 {
   "project_name": "Farm manager",
-  "updated_at": "2026-11-21T21:45:36.020123+00:00",
+  "updated_at": "2026-12-02T12:59:58.634759+00:00",
   "files": {
     "backend/alembic/env.py": {
       "path": "backend/alembic/env.py",
@@ -377,6 +377,55 @@
       ],
       "routes": []
     },
+    "backend/alembic/versions/007_add_manual_day_adjustments.py": {
+      "path": "backend/alembic/versions/007_add_manual_day_adjustments.py",
+      "language": "python",
+      "size": 939,
+      "lines_of_code": 29,
+      "module_docstring": "Add actual_received_eggs and has_manual_adjustments to daily_closings.",
+      "imports": [
+        "alembic",
+        "alembic.op",
+        "sqlalchemy",
+        "typing",
+        "typing.Sequence",
+        "typing.Union"
+      ],
+      "classes": [],
+      "functions": [
+        {
+          "name": "upgrade",
+          "params": [],
+          "return_type": "None",
+          "decorators": [],
+          "docstring": null,
+          "start_line": 18,
+          "end_line": 23,
+          "is_async": false,
+          "calls": [
+            "op.add_column",
+            "sa.Boolean",
+            "sa.Column",
+            "sa.Integer",
+            "sa.false"
+          ]
+        },
+        {
+          "name": "downgrade",
+          "params": [],
+          "return_type": "None",
+          "decorators": [],
+          "docstring": null,
+          "start_line": 26,
+          "end_line": 28,
+          "is_async": false,
+          "calls": [
+            "op.drop_column"
+          ]
+        }
+      ],
+      "routes": []
+    },
     "backend/app/__init__.py": {
       "path": "backend/app/__init__.py",
       "language": "python",
@@ -567,8 +616,8 @@
     "backend/app/main.py": {
       "path": "backend/app/main.py",
       "language": "python",
-      "size": 11872,
-      "lines_of_code": 284,
+      "size": 12780,
+      "lines_of_code": 299,
       "module_docstring": "FastAPI application entrypoint with middleware, routers, and startup checks.",
       "imports": [
         "app.config",
@@ -620,7 +669,7 @@
           "decorators": [],
           "docstring": "Safely adds borrowed-sale columns to egg_events and soft-delete columns to users if upgrading an existing database.",
           "start_line": 33,
-          "end_line": 105,
+          "end_line": 120,
           "is_async": false,
           "calls": [
             "conn.execute",
@@ -638,8 +687,8 @@
           "return_type": "None",
           "decorators": [],
           "docstring": "Automatically creates tables, applies column upgrades, and seeds the default admin & settings if the database is empty.",
-          "start_line": 108,
-          "end_line": 169,
+          "start_line": 123,
+          "end_line": 184,
           "is_async": false,
           "calls": [
             "Base.metadata.create_all",
@@ -672,8 +721,8 @@
             "@asynccontextmanager"
           ],
           "docstring": null,
-          "start_line": 173,
-          "end_line": 177,
+          "start_line": 188,
+          "end_line": 192,
           "is_async": true,
           "calls": [
             "_auto_initialize_database",
@@ -691,8 +740,8 @@
             "@app.exception_handler(HTTPException)"
           ],
           "docstring": null,
-          "start_line": 202,
-          "end_line": 217,
+          "start_line": 217,
+          "end_line": 232,
           "is_async": true,
           "calls": [
             "JSONResponse",
@@ -713,8 +762,8 @@
             "@app.exception_handler(RequestValidationError)"
           ],
           "docstring": null,
-          "start_line": 221,
-          "end_line": 229,
+          "start_line": 236,
+          "end_line": 244,
           "is_async": true,
           "calls": [
             "JSONResponse",
@@ -734,8 +783,8 @@
             "@app.exception_handler(Exception)"
           ],
           "docstring": null,
-          "start_line": 233,
-          "end_line": 240,
+          "start_line": 248,
+          "end_line": 255,
           "is_async": true,
           "calls": [
             "JSONResponse",
@@ -754,8 +803,8 @@
             "@app.get('/healthz', tags=['health'])"
           ],
           "docstring": "System health check endpoint verifying API and database connectivity.",
-          "start_line": 257,
-          "end_line": 283,
+          "start_line": 272,
+          "end_line": 298,
           "is_async": false,
           "calls": [
             "Depends",
@@ -773,27 +822,27 @@
           "method": "GET",
           "path": "/health",
           "handler": "health_check",
-          "line": 257
+          "line": 272
         },
         {
           "method": "GET",
           "path": "/api/health",
           "handler": "health_check",
-          "line": 257
+          "line": 272
         },
         {
           "method": "GET",
           "path": "/healthz",
           "handler": "health_check",
-          "line": 257
+          "line": 272
         }
       ]
     },
     "backend/app/models.py": {
       "path": "backend/app/models.py",
       "language": "python",
-      "size": 10499,
-      "lines_of_code": 196,
+      "size": 10685,
+      "lines_of_code": 198,
       "module_docstring": "SQLAlchemy 2.0 ORM models corresponding to DATABASE_FLOW.md.",
       "imports": [
         "app.database",
@@ -868,7 +917,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 126,
-          "end_line": 141,
+          "end_line": 143,
           "methods": []
         },
         {
@@ -878,8 +927,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 144,
-          "end_line": 156,
+          "start_line": 146,
+          "end_line": 158,
           "methods": []
         },
         {
@@ -889,8 +938,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 159,
-          "end_line": 176,
+          "start_line": 161,
+          "end_line": 178,
           "methods": []
         },
         {
@@ -900,8 +949,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 179,
-          "end_line": 195,
+          "start_line": 181,
+          "end_line": 197,
           "methods": []
         }
       ],
@@ -1087,8 +1136,8 @@
     "backend/app/routers/closings.py": {
       "path": "backend/app/routers/closings.py",
       "language": "python",
-      "size": 6291,
-      "lines_of_code": 164,
+      "size": 8726,
+      "lines_of_code": 223,
       "module_docstring": "Daily closings router: reconciliation, end-of-day counts, and locking days.",
       "imports": [
         "app.database",
@@ -1101,6 +1150,7 @@
         "app.schemas",
         "app.schemas.CloseDayRequest",
         "app.schemas.ClosingResponse",
+        "app.schemas.ManualDayAdjustmentsRequest",
         "app.security",
         "app.security.require_permission",
         "app.services.audit",
@@ -1116,10 +1166,33 @@
         "fastapi.Depends",
         "fastapi.HTTPException",
         "sqlalchemy.orm",
-        "sqlalchemy.orm.Session"
+        "sqlalchemy.orm.Session",
+        "typing",
+        "typing.Any",
+        "typing.Dict",
+        "typing.Optional"
       ],
       "classes": [],
       "functions": [
+        {
+          "name": "_serialize_closing",
+          "params": [
+            "target_date: date",
+            "closing: Optional[DailyClosing]",
+            "book: Dict[str, Any]"
+          ],
+          "return_type": "ClosingResponse",
+          "decorators": [],
+          "docstring": null,
+          "start_line": 21,
+          "end_line": 44,
+          "is_async": false,
+          "calls": [
+            "ClosingResponse",
+            "book.get",
+            "bool"
+          ]
+        },
         {
           "name": "get_closing_info",
           "params": [
@@ -1132,13 +1205,12 @@
             "@router.get('/{target_date}', response_model=ClosingResponse)"
           ],
           "docstring": "Returns computed closing stock and current reconciliation status for a date.",
-          "start_line": 20,
-          "end_line": 48,
+          "start_line": 48,
+          "end_line": 56,
           "is_async": false,
           "calls": [
-            "ClosingResponse",
             "Depends",
-            "book.get",
+            "_serialize_closing",
             "calculate_daily_book",
             "db.get",
             "require_permission",
@@ -1158,13 +1230,13 @@
             "@router.post('/{target_date}', response_model=ClosingResponse)"
           ],
           "docstring": "Submits physical egg count, records reconciliation difference, and locks the business date.",
-          "start_line": 52,
-          "end_line": 118,
+          "start_line": 60,
+          "end_line": 110,
           "is_async": false,
           "calls": [
-            "ClosingResponse",
             "DailyClosing",
             "Depends",
+            "_serialize_closing",
             "book.get",
             "calculate_daily_book",
             "datetime.now",
@@ -1173,7 +1245,6 @@
             "db.get",
             "db.refresh",
             "record_audit",
-            "refreshed_book.get",
             "require_permission",
             "router.post",
             "str"
@@ -1191,14 +1262,13 @@
             "@router.post('/{target_date}/unlock', response_model=ClosingResponse)"
           ],
           "docstring": "Unlocks a previously locked day so numbers or entries can be re-adjusted.",
-          "start_line": 122,
-          "end_line": 163,
+          "start_line": 114,
+          "end_line": 137,
           "is_async": false,
           "calls": [
-            "ClosingResponse",
             "Depends",
             "HTTPException",
-            "book.get",
+            "_serialize_closing",
             "calculate_daily_book",
             "db.commit",
             "db.get",
@@ -1208,6 +1278,68 @@
             "router.post",
             "str"
           ]
+        },
+        {
+          "name": "save_manual_day_adjustments",
+          "params": [
+            "target_date: date",
+            "payload: ManualDayAdjustmentsRequest",
+            "current_user: User = Depends(require_permission(CLOSINGS_MANAGE))",
+            "db: Session = Depends(get_db)"
+          ],
+          "return_type": null,
+          "decorators": [
+            "@router.put('/{target_date}/adjustments', response_model=ClosingResponse)"
+          ],
+          "docstring": "Saves manual per-day overrides for received eggs, sold eggs, and expenses without requiring a day lock.",
+          "start_line": 141,
+          "end_line": 186,
+          "is_async": false,
+          "calls": [
+            "DailyClosing",
+            "Depends",
+            "_serialize_closing",
+            "any",
+            "bool",
+            "calculate_daily_book",
+            "db.add",
+            "db.commit",
+            "db.get",
+            "db.refresh",
+            "record_audit",
+            "require_permission",
+            "router.put",
+            "str"
+          ]
+        },
+        {
+          "name": "reset_manual_day_adjustments",
+          "params": [
+            "target_date: date",
+            "current_user: User = Depends(require_permission(CLOSINGS_MANAGE))",
+            "db: Session = Depends(get_db)"
+          ],
+          "return_type": null,
+          "decorators": [
+            "@router.delete('/{target_date}/adjustments', response_model=ClosingResponse)"
+          ],
+          "docstring": "Clears manual per-day overrides for received eggs, sold eggs, and expenses, reverting to recorded entries.",
+          "start_line": 190,
+          "end_line": 222,
+          "is_async": false,
+          "calls": [
+            "Depends",
+            "_serialize_closing",
+            "bool",
+            "calculate_daily_book",
+            "db.commit",
+            "db.get",
+            "db.refresh",
+            "record_audit",
+            "require_permission",
+            "router.delete",
+            "str"
+          ]
         }
       ],
       "routes": [
@@ -1215,27 +1347,39 @@
           "method": "GET",
           "path": "/{target_date}",
           "handler": "get_closing_info",
-          "line": 20
+          "line": 48
         },
         {
           "method": "POST",
           "path": "/{target_date}",
           "handler": "close_day",
-          "line": 52
+          "line": 60
         },
         {
           "method": "POST",
           "path": "/{target_date}/unlock",
           "handler": "unlock_day",
-          "line": 122
+          "line": 114
+        },
+        {
+          "method": "PUT",
+          "path": "/{target_date}/adjustments",
+          "handler": "save_manual_day_adjustments",
+          "line": 141
+        },
+        {
+          "method": "DELETE",
+          "path": "/{target_date}/adjustments",
+          "handler": "reset_manual_day_adjustments",
+          "line": 190
         }
       ]
     },
     "backend/app/routers/events.py": {
       "path": "backend/app/routers/events.py",
       "language": "python",
-      "size": 19657,
-      "lines_of_code": 534,
+      "size": 19768,
+      "lines_of_code": 536,
       "module_docstring": "Egg events router: recording sales, receipts, breakages, with scoping and idempotency.",
       "imports": [
         "app.config",
@@ -1355,7 +1499,7 @@
           ],
           "docstring": "Records an egg event (sale, received, or cracked).",
           "start_line": 101,
-          "end_line": 187,
+          "end_line": 189,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -1402,8 +1546,8 @@
             "@router.get('', response_model=List[EventResponse])"
           ],
           "docstring": "Lists egg events, scoped automatically by ownership and optional filters.",
-          "start_line": 191,
-          "end_line": 220,
+          "start_line": 193,
+          "end_line": 222,
           "is_async": false,
           "calls": [
             "Depends",
@@ -1438,8 +1582,8 @@
             "@router.patch('/{event_id}', response_model=EventResponse)"
           ],
           "docstring": "Updates an existing egg event respecting same-day and ownership constraints.",
-          "start_line": 224,
-          "end_line": 326,
+          "start_line": 226,
+          "end_line": 328,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -1475,8 +1619,8 @@
             "@router.post('/{event_id}/pay', response_model=EventResponse)"
           ],
           "docstring": "Marks a borrowed (credit) sale as paid in full or in bits (partial payment). Restricted strictly to Admin.",
-          "start_line": 330,
-          "end_line": 436,
+          "start_line": 332,
+          "end_line": 438,
           "is_async": false,
           "calls": [
             "Body",
@@ -1513,8 +1657,8 @@
             "@router.post('/{event_id}/unpay', response_model=EventResponse)"
           ],
           "docstring": "Reverts a borrowed (credit) sale back to unpaid status. Restricted strictly to Admin.",
-          "start_line": 440,
-          "end_line": 484,
+          "start_line": 442,
+          "end_line": 486,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -1545,8 +1689,8 @@
             "@router.delete('/{event_id}', response_model=EventResponse)"
           ],
           "docstring": "Soft-voids (soft-deletes) an egg event with audit tracking. Records are never hard-deleted.",
-          "start_line": 489,
-          "end_line": 533,
+          "start_line": 491,
+          "end_line": 535,
           "is_async": false,
           "calls": [
             "Depends",
@@ -1580,37 +1724,37 @@
           "method": "GET",
           "path": "",
           "handler": "list_events",
-          "line": 191
+          "line": 193
         },
         {
           "method": "PATCH",
           "path": "/{event_id}",
           "handler": "update_event",
-          "line": 224
+          "line": 226
         },
         {
           "method": "POST",
           "path": "/{event_id}/pay",
           "handler": "mark_borrowed_sale_paid",
-          "line": 330
+          "line": 332
         },
         {
           "method": "POST",
           "path": "/{event_id}/unpay",
           "handler": "mark_borrowed_sale_unpaid",
-          "line": 440
+          "line": 442
         },
         {
           "method": "POST",
           "path": "/{event_id}/void",
           "handler": "void_event",
-          "line": 489
+          "line": 491
         },
         {
           "method": "DELETE",
           "path": "/{event_id}",
           "handler": "void_event",
-          "line": 489
+          "line": 491
         }
       ]
     },
@@ -2149,8 +2293,8 @@
     "backend/app/routers/settings.py": {
       "path": "backend/app/routers/settings.py",
       "language": "python",
-      "size": 5068,
-      "lines_of_code": 145,
+      "size": 5236,
+      "lines_of_code": 150,
       "module_docstring": "Settings router: farm configurations such as eggs per crate and currency.",
       "imports": [
         "app.database",
@@ -2175,6 +2319,7 @@
         "app.services.book._net_egg_change_case",
         "app.services.book.calculate_all_time_net_cash_flow",
         "app.services.book.calculate_all_time_net_egg_change",
+        "app.services.book.get_manual_egg_net_delta",
         "decimal",
         "decimal.Decimal",
         "fastapi",
@@ -2196,8 +2341,8 @@
           "return_type": "Setting",
           "decorators": [],
           "docstring": null,
-          "start_line": 28,
-          "end_line": 41,
+          "start_line": 29,
+          "end_line": 42,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -2219,8 +2364,8 @@
             "@router.get('', response_model=SettingsResponse)"
           ],
           "docstring": "Returns application configuration for all authenticated users.",
-          "start_line": 45,
-          "end_line": 50,
+          "start_line": 46,
+          "end_line": 51,
           "is_async": false,
           "calls": [
             "Depends",
@@ -2240,8 +2385,8 @@
             "@router.patch('', response_model=SettingsResponse)"
           ],
           "docstring": "Updates farm settings and manual/beginning egg & money balances (Admin only).",
-          "start_line": 54,
-          "end_line": 144,
+          "start_line": 55,
+          "end_line": 149,
           "is_async": false,
           "calls": [
             "DailyClosing",
@@ -2261,6 +2406,7 @@
             "func.count",
             "func.sum",
             "get_business_date",
+            "get_manual_egg_net_delta",
             "get_or_create_settings",
             "int",
             "max",
@@ -2280,13 +2426,13 @@
           "method": "GET",
           "path": "",
           "handler": "get_settings_view",
-          "line": 45
+          "line": 46
         },
         {
           "method": "PATCH",
           "path": "",
           "handler": "update_settings",
-          "line": 54
+          "line": 55
         }
       ]
     },
@@ -2727,8 +2873,8 @@
     "backend/app/schemas.py": {
       "path": "backend/app/schemas.py",
       "language": "python",
-      "size": 19717,
-      "lines_of_code": 593,
+      "size": 20765,
+      "lines_of_code": 616,
       "module_docstring": "Pydantic v2 schemas for request validation and response serialization.",
       "imports": [
         "datetime",
@@ -2798,7 +2944,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 39,
-          "end_line": 77,
+          "end_line": 87,
           "methods": [
             {
               "name": "validate_sold_and_eggs",
@@ -2810,8 +2956,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 52,
-              "end_line": 77,
+              "start_line": 53,
+              "end_line": 87,
               "is_async": false,
               "calls": [
                 "Decimal",
@@ -2829,8 +2975,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 80,
-          "end_line": 95,
+          "start_line": 90,
+          "end_line": 105,
           "methods": [
             {
               "name": "validate_update",
@@ -2842,8 +2988,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 90,
-              "end_line": 95,
+              "start_line": 100,
+              "end_line": 105,
               "is_async": false,
               "calls": [
                 "Decimal",
@@ -2860,8 +3006,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 98,
-          "end_line": 103,
+          "start_line": 108,
+          "end_line": 113,
           "methods": []
         },
         {
@@ -2871,8 +3017,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 106,
-          "end_line": 117,
+          "start_line": 116,
+          "end_line": 127,
           "methods": []
         },
         {
@@ -2882,8 +3028,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 120,
-          "end_line": 165,
+          "start_line": 130,
+          "end_line": 175,
           "methods": [
             {
               "name": "compute_payment_fields",
@@ -2895,8 +3041,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 148,
-              "end_line": 165,
+              "start_line": 158,
+              "end_line": 175,
               "is_async": false,
               "calls": [
                 "Decimal",
@@ -2916,8 +3062,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 170,
-          "end_line": 196,
+          "start_line": 180,
+          "end_line": 206,
           "methods": [
             {
               "name": "validate_name_by_category",
@@ -2929,8 +3075,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 179,
-              "end_line": 196,
+              "start_line": 189,
+              "end_line": 206,
               "is_async": false,
               "calls": [
                 "(self.name or '').strip",
@@ -2949,8 +3095,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 199,
-          "end_line": 202,
+          "start_line": 209,
+          "end_line": 212,
           "methods": []
         },
         {
@@ -2960,8 +3106,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 205,
-          "end_line": 210,
+          "start_line": 215,
+          "end_line": 220,
           "methods": []
         },
         {
@@ -2971,8 +3117,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 213,
-          "end_line": 253,
+          "start_line": 223,
+          "end_line": 263,
           "methods": [
             {
               "name": "compute_payment_fields",
@@ -2984,8 +3130,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 238,
-              "end_line": 253,
+              "start_line": 248,
+              "end_line": 263,
               "is_async": false,
               "calls": [
                 "Decimal",
@@ -3005,8 +3151,19 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 258,
-          "end_line": 263,
+          "start_line": 268,
+          "end_line": 274,
+          "methods": []
+        },
+        {
+          "name": "ManualDayAdjustmentsRequest",
+          "bases": [
+            "BaseModel"
+          ],
+          "decorators": [],
+          "docstring": null,
+          "start_line": 277,
+          "end_line": 280,
           "methods": []
         },
         {
@@ -3016,8 +3173,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 266,
-          "end_line": 282,
+          "start_line": 283,
+          "end_line": 302,
           "methods": []
         },
         {
@@ -3027,8 +3184,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 287,
-          "end_line": 292,
+          "start_line": 307,
+          "end_line": 312,
           "methods": []
         },
         {
@@ -3038,8 +3195,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 295,
-          "end_line": 336,
+          "start_line": 315,
+          "end_line": 359,
           "methods": []
         },
         {
@@ -3049,8 +3206,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 339,
-          "end_line": 363,
+          "start_line": 362,
+          "end_line": 386,
           "methods": []
         },
         {
@@ -3060,8 +3217,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 366,
-          "end_line": 375,
+          "start_line": 389,
+          "end_line": 398,
           "methods": []
         },
         {
@@ -3071,8 +3228,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 378,
-          "end_line": 411,
+          "start_line": 401,
+          "end_line": 434,
           "methods": [
             {
               "name": "compute_payment_fields",
@@ -3084,8 +3241,8 @@
                 "@model_validator(mode='after')"
               ],
               "docstring": null,
-              "start_line": 396,
-              "end_line": 411,
+              "start_line": 419,
+              "end_line": 434,
               "is_async": false,
               "calls": [
                 "Decimal",
@@ -3105,8 +3262,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 414,
-          "end_line": 426,
+          "start_line": 437,
+          "end_line": 449,
           "methods": []
         },
         {
@@ -3116,8 +3273,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 429,
-          "end_line": 467,
+          "start_line": 452,
+          "end_line": 490,
           "methods": []
         },
         {
@@ -3127,8 +3284,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 470,
-          "end_line": 474,
+          "start_line": 493,
+          "end_line": 497,
           "methods": []
         },
         {
@@ -3138,8 +3295,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 479,
-          "end_line": 484,
+          "start_line": 502,
+          "end_line": 507,
           "methods": []
         },
         {
@@ -3149,8 +3306,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 487,
-          "end_line": 491,
+          "start_line": 510,
+          "end_line": 514,
           "methods": []
         },
         {
@@ -3160,8 +3317,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 494,
-          "end_line": 495,
+          "start_line": 517,
+          "end_line": 518,
           "methods": []
         },
         {
@@ -3171,8 +3328,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 498,
-          "end_line": 549,
+          "start_line": 521,
+          "end_line": 572,
           "methods": [
             {
               "name": "populate_permissions",
@@ -3186,8 +3343,8 @@
                 "@classmethod"
               ],
               "docstring": null,
-              "start_line": 514,
-              "end_line": 549,
+              "start_line": 537,
+              "end_line": 572,
               "is_async": false,
               "calls": [
                 "getattr",
@@ -3207,8 +3364,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 554,
-          "end_line": 561,
+          "start_line": 577,
+          "end_line": 584,
           "methods": []
         },
         {
@@ -3218,8 +3375,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 564,
-          "end_line": 572,
+          "start_line": 587,
+          "end_line": 595,
           "methods": []
         },
         {
@@ -3229,8 +3386,8 @@
           ],
           "decorators": [],
           "docstring": null,
-          "start_line": 577,
-          "end_line": 592,
+          "start_line": 600,
+          "end_line": 615,
           "methods": []
         }
       ],
@@ -3501,8 +3658,8 @@
     "backend/app/services/book.py": {
       "path": "backend/app/services/book.py",
       "language": "python",
-      "size": 52835,
-      "lines_of_code": 1303,
+      "size": 59139,
+      "lines_of_code": 1450,
       "module_docstring": "Daily book calculations and stock verification logic.",
       "imports": [
         "app.models",
@@ -3556,13 +3713,31 @@
           ]
         },
         {
+          "name": "_event_net_cash_effect_expr",
+          "params": [],
+          "return_type": null,
+          "decorators": [],
+          "docstring": "Net effect of an EggEvent on Money We Have:",
+          "start_line": 24,
+          "end_line": 38,
+          "is_async": false,
+          "calls": [
+            "Decimal",
+            "EggEvent.is_borrowed.is_",
+            "_event_paid_amount_expr",
+            "and_",
+            "case",
+            "func.coalesce"
+          ]
+        },
+        {
           "name": "_event_unpaid_amount_expr",
           "params": [],
           "return_type": null,
           "decorators": [],
           "docstring": "Remaining unpaid balance for a borrowed sold EggEvent.",
-          "start_line": 24,
-          "end_line": 32,
+          "start_line": 41,
+          "end_line": 49,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3579,8 +3754,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": "Effective paid cash amount for an Expense (NULL-safe for legacy rows and partial payments).",
-          "start_line": 35,
-          "end_line": 41,
+          "start_line": 52,
+          "end_line": 58,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3595,8 +3770,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": "Remaining unpaid balance for a borrowed Expense.",
-          "start_line": 44,
-          "end_line": 52,
+          "start_line": 61,
+          "end_line": 69,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3613,8 +3788,8 @@
           "return_type": "int",
           "decorators": [],
           "docstring": "Returns beginning_eggs from settings.",
-          "start_line": 55,
-          "end_line": 58,
+          "start_line": 72,
+          "end_line": 75,
           "is_async": false,
           "calls": [
             "db.get",
@@ -3629,8 +3804,8 @@
           "return_type": "Decimal",
           "decorators": [],
           "docstring": "Returns the manual/beginning cash balance stored in settings.",
-          "start_line": 61,
-          "end_line": 64,
+          "start_line": 78,
+          "end_line": 81,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3647,8 +3822,8 @@
           "return_type": "Decimal",
           "decorators": [],
           "docstring": "Sum of non-borrowed paid sale amounts recorded on target_date (excluding voided).",
-          "start_line": 69,
-          "end_line": 83,
+          "start_line": 86,
+          "end_line": 100,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3672,8 +3847,8 @@
           "return_type": "Decimal",
           "decorators": [],
           "docstring": "Sum of non-voided non-borrowed paid expense amounts recorded on target_date.",
-          "start_line": 86,
-          "end_line": 95,
+          "start_line": 103,
+          "end_line": 112,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3697,8 +3872,8 @@
           "return_type": "Decimal",
           "decorators": [],
           "docstring": "Sum of all non-voided expenses (paid + borrowed) on target_date.",
-          "start_line": 98,
-          "end_line": 106,
+          "start_line": 115,
+          "end_line": 123,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3720,8 +3895,8 @@
           "return_type": "Decimal",
           "decorators": [],
           "docstring": "Sum of all paid sale amounts (cash + paid borrowed) on target_date.",
-          "start_line": 109,
-          "end_line": 117,
+          "start_line": 126,
+          "end_line": 134,
           "is_async": false,
           "calls": [
             "Decimal",
@@ -3736,6 +3911,29 @@
           ]
         },
         {
+          "name": "recorded_received_eggs_on",
+          "params": [
+            "db: Session",
+            "target_date: date"
+          ],
+          "return_type": "int",
+          "decorators": [],
+          "docstring": "Sum of received eggs recorded on target_date that affect physical stock.",
+          "start_line": 137,
+          "end_line": 147,
+          "is_async": false,
+          "calls": [
+            "EggEvent.exclude_from_stock.is_",
+            "EggEvent.voided.is_",
+            "db.scalar",
+            "func.coalesce",
+            "func.sum",
+            "int",
+            "select",
+            "select(func.coalesce(func.sum(EggEvent.eggs), 0)).where"
+          ]
+        },
+        {
           "name": "recorded_sold_eggs_on",
           "params": [
             "db: Session",
@@ -3744,8 +3942,8 @@
           "return_type": "int",
           "decorators": [],
           "docstring": "Sum of sold eggs recorded on target_date that affect physical stock.",
-          "start_line": 120,
-          "end_line": 130,
+          "start_line": 150,
+          "end_line": 160,
           "is_async": false,
           "calls": [
             "EggEvent.exclude_from_stock.is_",
@@ -3768,13 +3966,15 @@
           "return_type": "Tuple[Decimal, Decimal, int]",
           "decorators": [],
           "docstring": "Returns (revenue_adj, expense_adj, sold_eggs_adj) = sum of (actual - recorded) across",
-          "start_line": 133,
-          "end_line": 173,
+          "start_line": 163,
+          "end_line": 205,
           "is_async": false,
           "calls": [
             "DailyClosing.actual_expenses.isnot",
+            "DailyClosing.actual_received_eggs.isnot",
             "DailyClosing.actual_revenue.isnot",
             "DailyClosing.actual_sold_eggs.isnot",
+            "DailyClosing.has_manual_adjustments.is_",
             "DailyClosing.locked.is_",
             "Decimal",
             "db.scalars",
@@ -3793,6 +3993,67 @@
           ]
         },
         {
+          "name": "get_manual_egg_adjustments",
+          "params": [
+            "db: Session",
+            "start_date: Optional[date] = None",
+            "end_date: Optional[date] = None"
+          ],
+          "return_type": "Tuple[int, int]",
+          "decorators": [],
+          "docstring": "Returns (received_adj, sold_adj) across locked or manually-adjusted days in [start_date, end_date].",
+          "start_line": 208,
+          "end_line": 233,
+          "is_async": false,
+          "calls": [
+            "DailyClosing.actual_received_eggs.isnot",
+            "DailyClosing.actual_sold_eggs.isnot",
+            "DailyClosing.has_manual_adjustments.is_",
+            "DailyClosing.locked.is_",
+            "db.scalars",
+            "db.scalars(stmt).all",
+            "int",
+            "or_",
+            "recorded_received_eggs_on",
+            "recorded_sold_eggs_on",
+            "select",
+            "select(DailyClosing).where",
+            "stmt.where"
+          ]
+        },
+        {
+          "name": "get_manual_egg_net_delta",
+          "params": [
+            "db: Session",
+            "start_date_inclusive: Optional[date] = None",
+            "start_date_exclusive: Optional[date] = None",
+            "end_date_inclusive: Optional[date] = None",
+            "end_date_exclusive: Optional[date] = None",
+            "exclude_locked_counted: bool = True"
+          ],
+          "return_type": "int",
+          "decorators": [],
+          "docstring": "Returns net egg stock delta = sum((actual_received - rec_received) - (actual_sold - rec_sold))",
+          "start_line": 236,
+          "end_line": 270,
+          "is_async": false,
+          "calls": [
+            "DailyClosing.actual_received_eggs.isnot",
+            "DailyClosing.actual_sold_eggs.isnot",
+            "DailyClosing.has_manual_adjustments.is_",
+            "DailyClosing.locked.is_",
+            "db.scalars",
+            "db.scalars(stmt).all",
+            "int",
+            "or_",
+            "recorded_received_eggs_on",
+            "recorded_sold_eggs_on",
+            "select",
+            "select(DailyClosing).where",
+            "stmt.where"
+          ]
+        },
+        {
           "name": "calculate_all_time_net_cash_flow",
           "params": [
             "db: Session",
@@ -3800,15 +4061,15 @@
           ],
           "return_type": "Decimal",
           "decorators": [],
-          "docstring": "Calculates all-time paid sales revenue minus all-time non-voided paid expenses (excluding beginning_money),",
-          "start_line": 176,
-          "end_line": 197,
+          "docstring": "Calculates all-time paid sales revenue (and net cash lent/repaid for money-only loans)",
+          "start_line": 273,
+          "end_line": 295,
           "is_async": false,
           "calls": [
             "Decimal",
             "EggEvent.voided.is_",
             "Expense.voided.is_",
-            "_event_paid_amount_expr",
+            "_event_net_cash_effect_expr",
             "_expense_paid_amount_expr",
             "db.scalar",
             "exp_stmt.where",
@@ -3817,7 +4078,7 @@
             "get_reconciliation_adjustments",
             "sales_stmt.where",
             "select",
-            "select(func.coalesce(func.sum(_event_paid_amount_expr()), 0)).where",
+            "select(func.coalesce(func.sum(_event_net_cash_effect_expr()), 0)).where",
             "select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where",
             "str"
           ]
@@ -3828,8 +4089,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 200,
-          "end_line": 205,
+          "start_line": 298,
+          "end_line": 303,
           "is_async": false,
           "calls": [
             "case"
@@ -3844,8 +4105,8 @@
           "return_type": "int",
           "decorators": [],
           "docstring": "Calculates all-time net egg change (received - sold, excluding voided and exclude_from_stock),",
-          "start_line": 208,
-          "end_line": 217,
+          "start_line": 306,
+          "end_line": 317,
           "is_async": false,
           "calls": [
             "EggEvent.exclude_from_stock.is_",
@@ -3854,6 +4115,7 @@
             "db.scalar",
             "func.coalesce",
             "func.sum",
+            "get_manual_egg_net_delta",
             "int",
             "select",
             "select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where",
@@ -3869,8 +4131,8 @@
           "return_type": "int",
           "decorators": [],
           "docstring": "Calculates the stock at the start of target_date.",
-          "start_line": 220,
-          "end_line": 271,
+          "start_line": 320,
+          "end_line": 382,
           "is_async": false,
           "calls": [
             "DailyClosing.business_date.desc",
@@ -3886,6 +4148,7 @@
             "func.coalesce",
             "func.sum",
             "get_first_opening_override",
+            "get_manual_egg_net_delta",
             "int",
             "or_",
             "select",
@@ -3904,8 +4167,8 @@
           "return_type": "int",
           "decorators": [],
           "docstring": "Calculates the stock at the end of target_date (after target_date's received - sold,",
-          "start_line": 274,
-          "end_line": 288,
+          "start_line": 385,
+          "end_line": 404,
           "is_async": false,
           "calls": [
             "EggEvent.exclude_from_stock.is_",
@@ -3916,6 +4179,7 @@
             "db.scalar",
             "func.coalesce",
             "func.sum",
+            "get_manual_egg_net_delta",
             "int",
             "select",
             "select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where"
@@ -3930,8 +4194,8 @@
           "return_type": "Dict[str, Any]",
           "decorators": [],
           "docstring": "Computes the full daily book for target_date according to the paper-book order.",
-          "start_line": 291,
-          "end_line": 565,
+          "start_line": 407,
+          "end_line": 693,
           "is_async": false,
           "calls": [
             "DailyClosing.business_date.desc",
@@ -3950,6 +4214,7 @@
             "_expense_paid_amount_expr",
             "_expense_unpaid_amount_expr",
             "and_",
+            "bool",
             "calculate_opening_stock",
             "case",
             "db.execute",
@@ -4012,11 +4277,12 @@
           "return_type": "Dict[str, Any]",
           "decorators": [],
           "docstring": "Computes aggregated book figures across a date range [start_date, end_date],",
-          "start_line": 568,
-          "end_line": 1280,
+          "start_line": 696,
+          "end_line": 1427,
           "is_async": false,
           "calls": [
             "(r.Expense.name or '').lower",
+            "DailyClosing.has_manual_adjustments.is_",
             "DailyClosing.locked.is_",
             "DebtPayment.created_at.desc",
             "DebtPayment.event_id.in_",
@@ -4075,7 +4341,7 @@
             "db.get",
             "db.scalar",
             "db.scalars",
-            "db.scalars(select(DailyClosing).where(DailyClosing.business_date >= start_date, DailyClosing.business_date <= end_date, DailyClosing.locked.is_(True))).all",
+            "db.scalars(select(DailyClosing).where(DailyClosing.business_date >= start_date, DailyClosing.business_date <= end_date, or_(DailyClosing.locked.is_(True), DailyClosing.has_manual_adjustments.is_(True)))).all",
             "event_payments_map.get",
             "event_payments_map.setdefault",
             "event_payments_map.setdefault(eid, []).append",
@@ -4099,6 +4365,7 @@
             "func.lower(Expense.name).like",
             "func.sum",
             "get_beginning_money",
+            "get_manual_egg_adjustments",
             "get_reconciliation_adjustments",
             "int",
             "list",
@@ -4146,8 +4413,8 @@
           "return_type": "None",
           "decorators": [],
           "docstring": "Ensures that introducing proposed_egg_delta on target_date does not cause stock to fall below zero.",
-          "start_line": 1283,
-          "end_line": 1302,
+          "start_line": 1430,
+          "end_line": 1449,
           "is_async": false,
           "calls": [
             "HTTPException",
@@ -4581,8 +4848,8 @@
     "backend/tests/test_events_and_book.py": {
       "path": "backend/tests/test_events_and_book.py",
       "language": "python",
-      "size": 43700,
-      "lines_of_code": 1086,
+      "size": 58312,
+      "lines_of_code": 1430,
       "module_docstring": "Tests for egg events, idempotency, negative stock protection, and daily book math.",
       "imports": [
         "app.models",
@@ -5028,11 +5295,12 @@
           "decorators": [],
           "docstring": "Verifies that:",
           "start_line": 964,
-          "end_line": 1082,
+          "end_line": 1129,
           "is_async": false,
           "calls": [
             "adj_res.json",
             "client.get",
+            "client.get(f'/summary/period?period=all&date={d2}', headers=admin_headers).json",
             "client.get(f'/summary/period?period=all&date={d}', headers=admin_headers).json",
             "client.patch",
             "client.post",
@@ -5041,10 +5309,78 @@
             "exp_res.json",
             "float",
             "len",
+            "money_loan_res.json",
             "pay_exp_bit1.json",
             "pay_exp_bit2.json",
+            "pay_loan_bit.json",
+            "pay_loan_rest.json",
             "pay_sale_bit1.json",
             "sale_res.json"
+          ]
+        },
+        {
+          "name": "test_manual_day_adjustments_propagate_across_all_systems",
+          "params": [
+            "client",
+            "admin_headers",
+            "db_session"
+          ],
+          "return_type": null,
+          "decorators": [],
+          "docstring": "Verifies that manually editing a particular day's Received Eggs, Sold Eggs, and Expenses",
+          "start_line": 1132,
+          "end_line": 1280,
+          "is_async": false,
+          "calls": [
+            "adj_res.json",
+            "client.delete",
+            "client.get",
+            "client.get(f'/reports?from={d1}&to={d2}', headers=admin_headers).json",
+            "client.get(f'/summary/period?period=custom&from={d1}&to={d2}', headers=admin_headers).json",
+            "client.get(f'/summary?date={d1}', headers=admin_headers).json",
+            "client.get(f'/summary?date={d2}', headers=admin_headers).json",
+            "client.patch",
+            "client.post",
+            "client.put",
+            "db_session.scalars",
+            "db_session.scalars(select(AuditLog).where(AuditLog.action == 'day.manual_adjust', AuditLog.record_id == d1)).all",
+            "float",
+            "len",
+            "next",
+            "reset_res.json",
+            "select",
+            "select(AuditLog).where"
+          ]
+        },
+        {
+          "name": "test_manual_day_adjustments_propagate_and_reset",
+          "params": [
+            "client",
+            "admin_headers",
+            "db_session"
+          ],
+          "return_type": null,
+          "decorators": [],
+          "docstring": "Tests per-day manual adjustments (received eggs, sold eggs, expenses) without locking,",
+          "start_line": 1284,
+          "end_line": 1424,
+          "is_async": false,
+          "calls": [
+            "adj_res.json",
+            "client.delete",
+            "client.get",
+            "client.get(f'/reports?from={d1}&to={d2}', headers=admin_headers).json",
+            "client.get(f'/summary/period?period=custom&from={d1}&to={d2}', headers=admin_headers).json",
+            "client.get(f'/summary?date={d1}', headers=admin_headers).json",
+            "client.get(f'/summary?date={d2}', headers=admin_headers).json",
+            "client.patch",
+            "client.post",
+            "client.put",
+            "db_session.query",
+            "db_session.query(AuditLog).all",
+            "float",
+            "len",
+            "reset_res.json"
           ]
         }
       ],
@@ -5526,8 +5862,8 @@
     "frontend/src/api/closings.ts": {
       "path": "frontend/src/api/closings.ts",
       "language": "typescript",
-      "size": 1139,
-      "lines_of_code": 38,
+      "size": 1762,
+      "lines_of_code": 54,
       "module_docstring": null,
       "imports": [
         "./client"
@@ -5539,7 +5875,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 3,
-          "end_line": 18,
+          "end_line": 21,
           "methods": []
         },
         {
@@ -5547,8 +5883,17 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 20,
-          "end_line": 26,
+          "start_line": 23,
+          "end_line": 30,
+          "methods": []
+        },
+        {
+          "name": "ManualDayAdjustmentsPayload",
+          "bases": [],
+          "decorators": [],
+          "docstring": null,
+          "start_line": 32,
+          "end_line": 36,
           "methods": []
         }
       ],
@@ -5558,8 +5903,8 @@
     "frontend/src/api/events.ts": {
       "path": "frontend/src/api/events.ts",
       "language": "typescript",
-      "size": 3009,
-      "lines_of_code": 112,
+      "size": 3047,
+      "lines_of_code": 113,
       "module_docstring": null,
       "imports": [
         "./client"
@@ -5598,7 +5943,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 51,
-          "end_line": 62,
+          "end_line": 63,
           "methods": []
         },
         {
@@ -5606,8 +5951,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 64,
-          "end_line": 72,
+          "start_line": 65,
+          "end_line": 73,
           "methods": []
         },
         {
@@ -5615,8 +5960,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 74,
-          "end_line": 80,
+          "start_line": 75,
+          "end_line": 81,
           "methods": []
         }
       ],
@@ -5850,8 +6195,8 @@
     "frontend/src/api/summary.ts": {
       "path": "frontend/src/api/summary.ts",
       "language": "typescript",
-      "size": 5740,
-      "lines_of_code": 207,
+      "size": 5848,
+      "lines_of_code": 210,
       "module_docstring": null,
       "imports": [
         "./client",
@@ -5874,7 +6219,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 13,
-          "end_line": 54,
+          "end_line": 57,
           "methods": []
         },
         {
@@ -5882,8 +6227,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 58,
-          "end_line": 83,
+          "start_line": 61,
+          "end_line": 86,
           "methods": []
         },
         {
@@ -5891,8 +6236,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 85,
-          "end_line": 101,
+          "start_line": 88,
+          "end_line": 104,
           "methods": []
         },
         {
@@ -5900,8 +6245,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 103,
-          "end_line": 123,
+          "start_line": 106,
+          "end_line": 126,
           "methods": []
         },
         {
@@ -5909,8 +6254,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 125,
-          "end_line": 135,
+          "start_line": 128,
+          "end_line": 138,
           "methods": []
         },
         {
@@ -5918,8 +6263,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 137,
-          "end_line": 176,
+          "start_line": 140,
+          "end_line": 179,
           "methods": []
         },
         {
@@ -5927,8 +6272,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 178,
-          "end_line": 183,
+          "start_line": 181,
+          "end_line": 186,
           "methods": []
         },
         {
@@ -5936,8 +6281,8 @@
           "bases": [],
           "decorators": [],
           "docstring": null,
-          "start_line": 185,
-          "end_line": 190,
+          "start_line": 188,
+          "end_line": 193,
           "methods": []
         }
       ],
@@ -7050,8 +7395,8 @@
     "frontend/src/pages/BeginningEntry.tsx": {
       "path": "frontend/src/pages/BeginningEntry.tsx",
       "language": "typescript",
-      "size": 88927,
-      "lines_of_code": 1854,
+      "size": 113327,
+      "lines_of_code": 2330,
       "module_docstring": null,
       "imports": [
         "@/api/closings",
@@ -7083,7 +7428,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 38,
-          "end_line": 1854,
+          "end_line": 2330,
           "is_async": false,
           "calls": []
         },
@@ -7108,8 +7453,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 200,
-          "end_line": 208,
+          "start_line": 299,
+          "end_line": 307,
           "is_async": false,
           "calls": []
         },
@@ -7121,8 +7466,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 210,
-          "end_line": 219,
+          "start_line": 309,
+          "end_line": 318,
           "is_async": false,
           "calls": []
         },
@@ -7134,8 +7479,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 221,
-          "end_line": 223,
+          "start_line": 320,
+          "end_line": 322,
           "is_async": false,
           "calls": []
         },
@@ -7147,8 +7492,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 518,
-          "end_line": 531,
+          "start_line": 630,
+          "end_line": 646,
           "is_async": false,
           "calls": []
         },
@@ -7160,8 +7505,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 533,
-          "end_line": 546,
+          "start_line": 648,
+          "end_line": 661,
           "is_async": false,
           "calls": []
         }
@@ -7219,8 +7564,8 @@
     "frontend/src/pages/Dashboard.tsx": {
       "path": "frontend/src/pages/Dashboard.tsx",
       "language": "typescript",
-      "size": 28305,
-      "lines_of_code": 576,
+      "size": 30312,
+      "lines_of_code": 609,
       "module_docstring": null,
       "imports": [
         "@/api/expenses",
@@ -7246,7 +7591,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 29,
-          "end_line": 576,
+          "end_line": 609,
           "is_async": false,
           "calls": []
         },
@@ -7330,8 +7675,8 @@
     "frontend/src/pages/EndOfDay.tsx": {
       "path": "frontend/src/pages/EndOfDay.tsx",
       "language": "typescript",
-      "size": 108543,
-      "lines_of_code": 1906,
+      "size": 109154,
+      "lines_of_code": 1917,
       "module_docstring": null,
       "imports": [
         "@/api/closings",
@@ -7361,7 +7706,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 38,
-          "end_line": 1906,
+          "end_line": 1917,
           "is_async": false,
           "calls": []
         },
@@ -7374,7 +7719,7 @@
           "decorators": [],
           "docstring": null,
           "start_line": 158,
-          "end_line": 171,
+          "end_line": 174,
           "is_async": false,
           "calls": []
         },
@@ -7386,8 +7731,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 173,
-          "end_line": 186,
+          "start_line": 176,
+          "end_line": 189,
           "is_async": false,
           "calls": []
         },
@@ -7399,8 +7744,8 @@
           "return_type": "'feed' | 'crates' | 'other'",
           "decorators": [],
           "docstring": null,
-          "start_line": 214,
-          "end_line": 223,
+          "start_line": 217,
+          "end_line": 226,
           "is_async": false,
           "calls": []
         },
@@ -7412,8 +7757,8 @@
           "return_type": null,
           "decorators": [],
           "docstring": null,
-          "start_line": 256,
-          "end_line": 260,
+          "start_line": 259,
+          "end_line": 263,
           "is_async": false,
           "calls": []
         }
@@ -8190,8 +8535,8 @@
     "frontend/tests/run_frontend_tests.mjs": {
       "path": "frontend/tests/run_frontend_tests.mjs",
       "language": "javascript",
-      "size": 18950,
-      "lines_of_code": 344,
+      "size": 19357,
+      "lines_of_code": 347,
       "module_docstring": null,
       "imports": [
         "node:assert/strict",

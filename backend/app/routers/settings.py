@@ -20,6 +20,7 @@ from app.services.book import (
     _net_egg_change_case,
     calculate_all_time_net_cash_flow,
     calculate_all_time_net_egg_change,
+    get_manual_egg_net_delta,
 )
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -106,6 +107,10 @@ def update_settings(
                 )
             )
             or 0
+        ) + get_manual_egg_net_delta(
+            db,
+            start_date_inclusive=ref_date,
+            end_date_inclusive=ref_date,
         )
         needed_opening = payload.target_present_eggs - day_net
         closing = db.get(DailyClosing, ref_date)

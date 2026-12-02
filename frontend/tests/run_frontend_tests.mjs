@@ -215,6 +215,7 @@ test('Entries daily totals and Summary period filters + Borrowed settlement wiri
   assert.ok(summarySrc.includes('Total Amount of Money Left (Present)'), 'Summary must show top-most Total Amount of Money Left (Present)')
   assert.ok(summarySrc.includes('Money Left If Borrowed Is Paid'), 'Summary must show projected money if borrowed is paid')
   assert.ok(summarySrc.includes('Borrowed Sales Management (Admin Only)'), 'Summary must include Admin Borrowed Sales section')
+  assert.ok(summarySrc.includes('Mark as Paid'), 'Summary must allow Admin to mark borrowed sales as paid')
   assert.ok(summarySrc.includes('Pay / In Bits'), 'Summary must allow Admin to pay borrowed sales in bits or full')
 
   const sidebarSrc = fs.readFileSync(path.join(srcDir, 'components/layout/Sidebar.tsx'), 'utf8')
@@ -299,6 +300,7 @@ test('Entries daily totals and Summary period filters + Borrowed settlement wiri
   const addExpenseSrc = fs.readFileSync(path.join(srcDir, 'pages/AddExpense.tsx'), 'utf8')
   assert.ok(addExpenseSrc.includes('Crates'), 'AddExpense must support Crates category')
   assert.ok(addExpenseSrc.includes('Borrowed Feed'), 'AddExpense must support Borrowed sub-category')
+  assert.ok(endOfDaySrc.includes('Borrowed Expenses Management (Admin Only)'), 'Summary must include Borrowed Expenses Management section')
   assert.ok(beginningSrc.includes('Borrowed Expenses Management (Admin Only)'), 'Manual Entry must include Borrowed Expenses Management section')
   assert.ok(!endOfDaySrc.includes('Borrowed Expenses Management (Admin Only)'), 'Summary must not include Borrowed Expenses Management section')
   assert.ok(endOfDaySrc.includes('Crates Expenses'), 'Summary must include Crates Expenses breakdown')

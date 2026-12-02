@@ -5,10 +5,10 @@
 ## 1. Project Overview
 
 - **Project Name**: `Farm manager`
-- **Generated At (UTC)**: `2026-11-21T21:45:35.570551+00:00`
-- **Summary Fingerprint**: `7cfeb5ea703f3a745ff9949cb20e0b3c9b6f5d1d154dd7f7fbe28887fe5dbd39`
-- **Tracked Source Files**: 89
-- **Total Lines of Code**: 20,172
+- **Generated At (UTC)**: `2026-12-02T12:59:57.925760+00:00`
+- **Summary Fingerprint**: `440378e7b0160802f162e2dbd1ed985c15c3934fba5e147a69057e61400a06d4`
+- **Tracked Source Files**: 90
+- **Total Lines of Code**: 21,341
 - **Indexed Languages**: `javascript`, `python`, `typescript`, `yaml`
 
 ---
@@ -41,22 +41,24 @@ These files have the highest Fan-In (in-degree), meaning they are imported most 
 
 | Method | Path | Handler | Source Location |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | `health_check` | `backend/app/main.py:257` |
-| `GET` | `/api/health` | `health_check` | `backend/app/main.py:257` |
-| `GET` | `/healthz` | `health_check` | `backend/app/main.py:257` |
+| `GET` | `/health` | `health_check` | `backend/app/main.py:272` |
+| `GET` | `/api/health` | `health_check` | `backend/app/main.py:272` |
+| `GET` | `/healthz` | `health_check` | `backend/app/main.py:272` |
 | `POST` | `/login` | `login` | `backend/app/routers/auth.py:23` |
 | `GET` | `/me` | `get_me` | `backend/app/routers/auth.py:56` |
 | `POST` | `/change-password` | `change_password` | `backend/app/routers/auth.py:72` |
-| `GET` | `/{target_date}` | `get_closing_info` | `backend/app/routers/closings.py:20` |
-| `POST` | `/{target_date}` | `close_day` | `backend/app/routers/closings.py:52` |
-| `POST` | `/{target_date}/unlock` | `unlock_day` | `backend/app/routers/closings.py:122` |
+| `GET` | `/{target_date}` | `get_closing_info` | `backend/app/routers/closings.py:48` |
+| `POST` | `/{target_date}` | `close_day` | `backend/app/routers/closings.py:60` |
+| `POST` | `/{target_date}/unlock` | `unlock_day` | `backend/app/routers/closings.py:114` |
+| `PUT` | `/{target_date}/adjustments` | `save_manual_day_adjustments` | `backend/app/routers/closings.py:141` |
+| `DELETE` | `/{target_date}/adjustments` | `reset_manual_day_adjustments` | `backend/app/routers/closings.py:190` |
 | `POST` | `` | `create_event` | `backend/app/routers/events.py:101` |
-| `GET` | `` | `list_events` | `backend/app/routers/events.py:191` |
-| `PATCH` | `/{event_id}` | `update_event` | `backend/app/routers/events.py:224` |
-| `POST` | `/{event_id}/pay` | `mark_borrowed_sale_paid` | `backend/app/routers/events.py:330` |
-| `POST` | `/{event_id}/unpay` | `mark_borrowed_sale_unpaid` | `backend/app/routers/events.py:440` |
-| `POST` | `/{event_id}/void` | `void_event` | `backend/app/routers/events.py:489` |
-| `DELETE` | `/{event_id}` | `void_event` | `backend/app/routers/events.py:489` |
+| `GET` | `` | `list_events` | `backend/app/routers/events.py:193` |
+| `PATCH` | `/{event_id}` | `update_event` | `backend/app/routers/events.py:226` |
+| `POST` | `/{event_id}/pay` | `mark_borrowed_sale_paid` | `backend/app/routers/events.py:332` |
+| `POST` | `/{event_id}/unpay` | `mark_borrowed_sale_unpaid` | `backend/app/routers/events.py:442` |
+| `POST` | `/{event_id}/void` | `void_event` | `backend/app/routers/events.py:491` |
+| `DELETE` | `/{event_id}` | `void_event` | `backend/app/routers/events.py:491` |
 | `POST` | `` | `create_expense` | `backend/app/routers/expenses.py:98` |
 | `POST` | `/{expense_id}/undo` | `undo_expense` | `backend/app/routers/expenses.py:156` |
 | `GET` | `` | `list_expenses` | `backend/app/routers/expenses.py:208` |
@@ -67,8 +69,8 @@ These files have the highest Fan-In (in-degree), meaning they are imported most 
 | `DELETE` | `/{expense_id}` | `void_expense` | `backend/app/routers/expenses.py:454` |
 | `GET` | `` | `get_reports` | `backend/app/routers/reports.py:30` |
 | `GET` | `/export` | `export_reports_csv` | `backend/app/routers/reports.py:70` |
-| `GET` | `` | `get_settings_view` | `backend/app/routers/settings.py:45` |
-| `PATCH` | `` | `update_settings` | `backend/app/routers/settings.py:54` |
+| `GET` | `` | `get_settings_view` | `backend/app/routers/settings.py:46` |
+| `PATCH` | `` | `update_settings` | `backend/app/routers/settings.py:55` |
 | `GET` | `` | `get_daily_book` | `backend/app/routers/summary.py:26` |
 | `GET` | `/period` | `get_period_summary` | `backend/app/routers/summary.py:38` |
 | `GET` | `/mine` | `get_my_summary` | `backend/app/routers/summary.py:77` |

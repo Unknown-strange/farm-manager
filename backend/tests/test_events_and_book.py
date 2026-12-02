@@ -1129,6 +1129,302 @@ def test_partial_payments_in_bits_for_sales_and_expenses_and_locked_days(client,
     assert float(ps6["money_left_present"]) == 950.00  # 800 + 150 = 950.00
 
 
+def test_manual_day_adjustments_propagate_across_all_systems(client, admin_headers, db_session):
+    """Verifies that manually editing a particular day's Received Eggs, Sold Eggs, and Expenses
+    propagates across Daily Book, subsequent days' opening/closing stock, Period Summary,
+    Money We Have, Reports, Negative Stock Guard, Audit Log, and cleanly reverts on reset."""
+    from app.models import AuditLog
+    from sqlalchemy import select
+
+    d1 = "2026-12-01"
+    d2 = "2026-12-02"
+
+    # Reset beginning balances
+    client.patch(
+        "/settings",
+        json={"beginning_eggs": 100, "target_present_money": "500.00"},
+        headers=admin_headers,
+    )
+
+    # Raw entries on Day 1: received 200, sold 50 (GH₵ 100.00), expense GH₵ 20.00
+    client.post("/events", json={"type": "received", "eggs": 200, "business_date": d1}, headers=admin_headers)
+    client.post(
+        "/events",
+        json={"type": "sold", "eggs": 50, "amount": "100.00", "is_borrowed": False, "business_date": d1},
+        headers=admin_headers,
+    )
+    client.post(
+        "/expenses",
+        json={"category": "feed", "name": "Feed", "amount": "20.00", "business_date": d1},
+        headers=admin_headers,
+    )
+
+    # Baseline check before manual adjustments
+    b1_base = client.get(f"/summary?date={d1}", headers=admin_headers).json()
+    assert b1_base["opening"] == 100
+    assert b1_base["gotten"] == 200
+    assert b1_base["sold"] == 50
+    assert b1_base["closing"] == 250  # 100 + 200 - 50
+    assert float(b1_base["total_expenses"]) == 20.00
+    assert float(b1_base["net_margin"]) == 80.00
+
+    b2_base = client.get(f"/summary?date={d2}", headers=admin_headers).json()
+    assert b2_base["opening"] == 250
+
+    # Apply manual adjustments on Day 1 (unlocked):
+    # Received: 200 -> 260 (+60), Sold: 50 -> 80 (+30), Expenses: 20.00 -> 45.00 (+25.00)
+    # Net egg delta on d1 = +60 - 30 = +30 -> closing becomes 280
+    adj_res = client.put(
+        f"/closings/{d1}/adjustments",
+        json={
+            "actual_received_eggs": 260,
+            "actual_sold_eggs": 80,
+            "actual_expenses": "45.00",
+        },
+        headers=admin_headers,
+    )
+    assert adj_res.status_code == 200
+    adj_data = adj_res.json()
+    assert adj_data["locked"] is False
+    assert adj_data["has_manual_adjustments"] is True
+    assert adj_data["actual_received_eggs"] == 260
+    assert adj_data["actual_sold_eggs"] == 80
+    assert float(adj_data["actual_expenses"]) == 45.00
+    assert adj_data["recorded_received_eggs"] == 200
+    assert adj_data["recorded_sold_eggs"] == 50
+
+    # 1. Day 1 Daily Book reflects adjusted values while keeping recorded values intact
+    b1 = client.get(f"/summary?date={d1}", headers=admin_headers).json()
+    assert b1["locked"] is False
+    assert b1["has_manual_adjustments"] is True
+    assert b1["gotten"] == 260
+    assert b1["sold"] == 80
+    assert b1["closing"] == 280  # 100 + 260 - 80
+    assert float(b1["total_expenses"]) == 45.00
+    assert float(b1["cash_spent"]) == 45.00
+    assert float(b1["net_margin"]) == 55.00  # 100 - 45
+    assert b1["recorded_gotten"] == 200
+    assert b1["recorded_sold"] == 50
+    assert float(b1["recorded_expenses"]) == 20.00
+
+    # 2. Day 2 Opening & Closing Stock automatically shift to 280
+    b2 = client.get(f"/summary?date={d2}", headers=admin_headers).json()
+    assert b2["opening"] == 280
+    assert b2["closing"] == 280
+
+    # 3. Period Summary (End of Day & Money We Have) reflects all adjustments
+    ps = client.get(f"/summary/period?period=custom&from={d1}&to={d2}", headers=admin_headers).json()
+    assert ps["gotten_eggs"] == 260
+    assert ps["sold_eggs"] == 80
+    assert ps["closing_eggs"] == 280
+    assert float(ps["total_expenses"]) == 45.00
+    assert float(ps["cash_spent"]) == 45.00
+    # Money We Have = 500 + 100 - 45 = 555.00 (was 580.00 before +25 expense adjustment)
+    assert float(ps["money_left_present"]) == 555.00
+
+    d1_stock = next(r for r in ps["daily_egg_stock"] if r["date"] == d1)
+    d2_stock = next(r for r in ps["daily_egg_stock"] if r["date"] == d2)
+    assert d1_stock["received_eggs"] == 260
+    assert d1_stock["sold_eggs"] == 80
+    assert d1_stock["closing_eggs"] == 280
+    assert d2_stock["opening_eggs"] == 280
+    assert d2_stock["closing_eggs"] == 280
+
+    d1_fin = next(r for r in ps["daily_financials"] if r["date"] == d1)
+    d2_fin = next(r for r in ps["daily_financials"] if r["date"] == d2)
+    assert float(d1_fin["cash_spent"]) == 45.00
+    assert float(d1_fin["total_expenses"]) == 45.00
+    assert float(d1_fin["closing_money"]) == 555.00
+    assert float(d2_fin["opening_money"]) == 555.00
+
+    # 4. Reports reflect the adjusted Day 1 and cascaded Day 2
+    rep = client.get(f"/reports?from={d1}&to={d2}", headers=admin_headers).json()
+    r1 = next(r for r in rep if r["business_date"] == d1)
+    r2 = next(r for r in rep if r["business_date"] == d2)
+    assert r1["gotten"] == 260
+    assert r1["sold"] == 80
+    assert r1["closing"] == 280
+    assert float(r1["total_expenses"]) == 45.00
+    assert r2["opening"] == 280
+
+    # 5. Negative stock guard on Day 2 respects adjusted stock (280 available: selling 281 fails)
+    over_sale = client.post(
+        "/events",
+        json={"type": "sold", "eggs": 281, "amount": "300.00", "business_date": d2},
+        headers=admin_headers,
+    )
+    assert over_sale.status_code == 400
+
+    # 6. Audit log recorded the manual adjustment
+    audits = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "day.manual_adjust", AuditLog.record_id == d1)
+    ).all()
+    assert len(audits) >= 1
+
+    # 7. Reset to recorded reverts everything cleanly
+    reset_res = client.delete(f"/closings/{d1}/adjustments", headers=admin_headers)
+    assert reset_res.status_code == 200
+    assert reset_res.json()["has_manual_adjustments"] is False
+
+    b1_reset = client.get(f"/summary?date={d1}", headers=admin_headers).json()
+    assert b1_reset["gotten"] == 200
+    assert b1_reset["sold"] == 50
+    assert b1_reset["closing"] == 250
+    assert float(b1_reset["total_expenses"]) == 20.00
+
+    b2_reset = client.get(f"/summary?date={d2}", headers=admin_headers).json()
+    assert b2_reset["opening"] == 250
+
+    ps_reset = client.get(f"/summary/period?period=custom&from={d1}&to={d2}", headers=admin_headers).json()
+    assert float(ps_reset["money_left_present"]) == 580.00
+    assert ps_reset["closing_eggs"] == 250
+
+
+
+def test_manual_day_adjustments_propagate_and_reset(client, admin_headers, db_session):
+    """Tests per-day manual adjustments (received eggs, sold eggs, expenses) without locking,
+    ensuring propagation to daily book, next-day opening stock, period summary, money on hand,
+    reports, stock validation, audit log, and clean reset."""
+    from app.models import AuditLog
+
+    d1 = "2026-04-01"
+    d2 = "2026-04-02"
+
+    # Reset beginning balances
+    client.patch(
+        "/settings",
+        json={"beginning_eggs": 100, "beginning_money": "500.00"},
+        headers=admin_headers,
+    )
+
+    # Record raw entries on d1: +200 received, -50 sold (GH₵ 75), -20 expense
+    # Raw closing on d1 = 100 + 200 - 50 = 250; raw net cash on d1 = +55 -> 555.00
+    client.post("/events", json={"type": "received", "eggs": 200, "business_date": d1}, headers=admin_headers)
+    client.post(
+        "/events",
+        json={"type": "sold", "eggs": 50, "amount": "75.00", "is_borrowed": False, "business_date": d1},
+        headers=admin_headers,
+    )
+    client.post(
+        "/expenses",
+        json={"category": "feed", "name": "Feed", "amount": "20.00", "business_date": d1},
+        headers=admin_headers,
+    )
+
+    # Record raw sale on d2: -30 sold (GH₵ 45)
+    client.post(
+        "/events",
+        json={"type": "sold", "eggs": 30, "amount": "45.00", "is_borrowed": False, "business_date": d2},
+        headers=admin_headers,
+    )
+
+    # Apply manual adjustments on d1 (unlocked):
+    # received: 200 -> 120, sold: 50 -> 80, expenses: 20.00 -> 35.00
+    # Adjusted d1 closing = 100 + 120 - 80 = 140
+    adj_res = client.put(
+        f"/closings/{d1}/adjustments",
+        json={
+            "actual_received_eggs": 120,
+            "actual_sold_eggs": 80,
+            "actual_expenses": "35.00",
+        },
+        headers=admin_headers,
+    )
+    assert adj_res.status_code == 200
+    adj_data = adj_res.json()
+    assert adj_data["locked"] is False
+    assert adj_data["has_manual_adjustments"] is True
+    assert adj_data["actual_received_eggs"] == 120
+    assert adj_data["actual_sold_eggs"] == 80
+    assert float(adj_data["actual_expenses"]) == 35.00
+    assert adj_data["recorded_received_eggs"] == 200
+    assert adj_data["recorded_sold_eggs"] == 50
+    assert float(adj_data["recorded_expenses"]) == 20.00
+
+    # 1. Daily book for d1 reflects adjusted values
+    b1 = client.get(f"/summary?date={d1}", headers=admin_headers).json()
+    assert b1["locked"] is False
+    assert b1["has_manual_adjustments"] is True
+    assert b1["gotten"] == 120
+    assert b1["sold"] == 80
+    assert b1["closing"] == 140
+    assert float(b1["total_expenses"]) == 35.00
+    assert float(b1["cash_spent"]) == 35.00
+    assert float(b1["net_margin"]) == 40.00  # 75 - 35
+    assert b1["recorded_gotten"] == 200
+    assert b1["recorded_sold"] == 50
+    assert float(b1["recorded_expenses"]) == 20.00
+
+    # 2. Next day (d2) opening and closing shift accordingly
+    b2 = client.get(f"/summary?date={d2}", headers=admin_headers).json()
+    assert b2["opening"] == 140
+    assert b2["closing"] == 110  # 140 - 30
+
+    # 3. Period summary reflects adjusted eggs, expenses, Money We Have, and daily breakdown
+    ps = client.get(f"/summary/period?period=custom&from={d1}&to={d2}", headers=admin_headers).json()
+    assert ps["opening_eggs"] == 100
+    assert ps["gotten_eggs"] == 120
+    assert ps["sold_eggs"] == 110  # 80 (d1) + 30 (d2)
+    assert ps["closing_eggs"] == 110
+    assert float(ps["total_expenses"]) == 35.00
+    assert float(ps["cash_spent"]) == 35.00
+    assert float(ps["money_left_present"]) == 585.00  # 500 + 75 - 35 + 45
+
+    egg_rows = {row["date"]: row for row in ps["daily_egg_stock"]}
+    assert egg_rows[d1]["received_eggs"] == 120
+    assert egg_rows[d1]["sold_eggs"] == 80
+    assert egg_rows[d1]["closing_eggs"] == 140
+    assert egg_rows[d2]["opening_eggs"] == 140
+    assert egg_rows[d2]["closing_eggs"] == 110
+
+    fin_rows = {row["date"]: row for row in ps["daily_financials"]}
+    assert float(fin_rows[d1]["total_expenses"]) == 35.00
+    assert float(fin_rows[d1]["closing_money"]) == 540.00  # 500 + 75 - 35
+    assert float(fin_rows[d2]["opening_money"]) == 540.00
+    assert float(fin_rows[d2]["closing_money"]) == 585.00
+
+    # 4. Reports endpoint reflects adjusted d1 and cascaded d2
+    rep = client.get(f"/reports?from={d1}&to={d2}", headers=admin_headers).json()
+    assert len(rep) == 2
+    assert rep[0]["gotten"] == 120
+    assert rep[0]["sold"] == 80
+    assert rep[0]["closing"] == 140
+    assert float(rep[0]["total_expenses"]) == 35.00
+    assert rep[1]["opening"] == 140
+    assert rep[1]["closing"] == 110
+
+    # 5. Negative stock protection on d2 uses adjusted stock (110 available, so selling 111 fails)
+    neg_res = client.post(
+        "/events",
+        json={"type": "sold", "eggs": 111, "amount": "100.00", "is_borrowed": False, "business_date": d2},
+        headers=admin_headers,
+    )
+    assert neg_res.status_code == 400
+
+    # 6. Audit log recorded day.manual_adjust
+    audit_actions = [a.action for a in db_session.query(AuditLog).all()]
+    assert "day.manual_adjust" in audit_actions
+
+    # 7. Reset back to recorded entries
+    reset_res = client.delete(f"/closings/{d1}/adjustments", headers=admin_headers)
+    assert reset_res.status_code == 200
+    assert reset_res.json()["has_manual_adjustments"] is False
+
+    b1_reset = client.get(f"/summary?date={d1}", headers=admin_headers).json()
+    assert b1_reset["gotten"] == 200
+    assert b1_reset["sold"] == 50
+    assert b1_reset["closing"] == 250
+    assert float(b1_reset["total_expenses"]) == 20.00
+
+    b2_reset = client.get(f"/summary?date={d2}", headers=admin_headers).json()
+    assert b2_reset["opening"] == 250
+    assert b2_reset["closing"] == 220
+
+    ps_reset = client.get(f"/summary/period?period=custom&from={d1}&to={d2}", headers=admin_headers).json()
+    assert float(ps_reset["money_left_present"]) == 600.00  # 500 + 75 - 20 + 45
+
+
+
 
 
 

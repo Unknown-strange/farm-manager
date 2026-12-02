@@ -1,7 +1,7 @@
 {
   "project_name": "Farm manager",
-  "generated_at": "2026-11-21T21:45:35.570551+00:00",
-  "fingerprint": "7cfeb5ea703f3a745ff9949cb20e0b3c9b6f5d1d154dd7f7fbe28887fe5dbd39",
+  "generated_at": "2026-12-02T12:59:57.925760+00:00",
+  "fingerprint": "440378e7b0160802f162e2dbd1ed985c15c3934fba5e147a69057e61400a06d4",
   "languages": [
     "javascript",
     "python",
@@ -51,6 +51,12 @@
       "mtime": 1793868025.6171174,
       "language": "python"
     },
+    "backend/alembic/versions/007_add_manual_day_adjustments.py": {
+      "hash": "431fd09b051073e0bcbb5ea776f5971741da0f66a4971da613192df7a800a790",
+      "size": 939,
+      "mtime": 1796216148.4432783,
+      "language": "python"
+    },
     "backend/app/__init__.py": {
       "hash": "6a0b16aeef016ff4fe23c4b1e1afae8b3fb59edea2eb59cd9182415446a34b1c",
       "size": 45,
@@ -70,15 +76,15 @@
       "language": "python"
     },
     "backend/app/main.py": {
-      "hash": "8a68f43466b9a7ceb5fdbf5af6887db855ae3c4a3a70ff999c5b7a0f6d573f03",
-      "size": 11872,
-      "mtime": 1795296678.1756227,
+      "hash": "3474fff10d00eaba2d1ed50ac0624f5cbcc20e663f5b19683e84aeb91eb82717",
+      "size": 12780,
+      "mtime": 1796215815.3620024,
       "language": "python"
     },
     "backend/app/models.py": {
-      "hash": "173d0f5c2160bf8368c715fbee1b88759d7f026c590f2413607957c17f51e923",
-      "size": 10499,
-      "mtime": 1795296622.9256706,
+      "hash": "f5f3133a18f7a49d9a0753aa7373b720c1766ec9d303ad16c469785fe0234031",
+      "size": 10685,
+      "mtime": 1796215813.8270276,
       "language": "python"
     },
     "backend/app/permissions.py": {
@@ -100,21 +106,21 @@
       "language": "python"
     },
     "backend/app/routers/closings.py": {
-      "hash": "93a535f0b49494e3fab1103eb5fdc12321b450dd55cf844d6789f3f99df4a6a9",
-      "size": 6291,
-      "mtime": 1794076131.2339208,
+      "hash": "28e9a67faecd26fd67ed71f46103584def0f123c08093800afd13223292d2398",
+      "size": 8726,
+      "mtime": 1796215975.4973762,
       "language": "python"
     },
     "backend/app/routers/events.py": {
-      "hash": "e01149bb1a60c0124a6ab555f3098a4e501b01346d86935c3975084ce97528a5",
-      "size": 19657,
-      "mtime": 1795296834.3543787,
+      "hash": "2d74729015978f33d7bb0aa15119c8d4c1cfeec897deb5a0aad823cf404a5739",
+      "size": 19768,
+      "mtime": 1795298783.9592526,
       "language": "python"
     },
     "backend/app/routers/expenses.py": {
       "hash": "8f9e688f3cef704e2894c126bb3821174a23a6c8849b65e101b2338a79622494",
       "size": 17044,
-      "mtime": 1795296841.7391841,
+      "mtime": 1795297568.6784542,
       "language": "python"
     },
     "backend/app/routers/reports.py": {
@@ -124,15 +130,15 @@
       "language": "python"
     },
     "backend/app/routers/settings.py": {
-      "hash": "0aa2157250d316fc1fc49ed0ea17d000dbcd52dc31a06dbf02488f23c5859c21",
-      "size": 5068,
-      "mtime": 1794076131.2014837,
+      "hash": "fd89f9dcf10acaaa46734df5ac896918a9c6c85506bbfce0161725603e0ad9a2",
+      "size": 5236,
+      "mtime": 1796216013.4722767,
       "language": "python"
     },
     "backend/app/routers/summary.py": {
       "hash": "13f8d17df430a2889097fc252af6183db934cb266ec25912bf28f328ae4b0d27",
       "size": 4734,
-      "mtime": 1795296895.1968796,
+      "mtime": 1795297568.9156241,
       "language": "python"
     },
     "backend/app/routers/users.py": {
@@ -142,9 +148,9 @@
       "language": "python"
     },
     "backend/app/schemas.py": {
-      "hash": "82440bdd43956075b0084062c8b3e276bf34e8217af099c4ff92d9b64237af99",
-      "size": 19717,
-      "mtime": 1795296658.013914,
+      "hash": "31e1e97152a0f69000d55ba95e57824469765ec56ace7082953ecf8a1980a2ff",
+      "size": 20765,
+      "mtime": 1796215824.6582713,
       "language": "python"
     },
     "backend/app/security.py": {
@@ -166,9 +172,9 @@
       "language": "python"
     },
     "backend/app/services/book.py": {
-      "hash": "0d622469db855e457d0bb94b81979ca2554e2e7156ba6b7d3badb7b9f1f3a69e",
-      "size": 52835,
-      "mtime": 1795297028.9106953,
+      "hash": "90a55ad79f2b9e816f3d6f135e99e37308e8830603a67a48a30bbd301c694855",
+      "size": 59139,
+      "mtime": 1796215871.4093106,
       "language": "python"
     },
     "backend/scripts/seed_admin.py": {
@@ -190,9 +196,9 @@
       "language": "python"
     },
     "backend/tests/test_events_and_book.py": {
-      "hash": "778e4a5a47e7a80769602624347747e8d0244501890eb820e8b0d5ee8c6f1acd",
-      "size": 43700,
-      "mtime": 1795297152.6641762,
+      "hash": "b367c88c4e68157d9e4c216e8d78a2420d84d79920e5850afaa5fc53eaa2d205",
+      "size": 58312,
+      "mtime": 1796216117.2266986,
       "language": "python"
     },
     "backend/tests/test_expense_subcategories.py": {
@@ -244,21 +250,21 @@
       "language": "typescript"
     },
     "frontend/src/api/closings.ts": {
-      "hash": "1d51b2e3e57c4e92a8437e2df68279435ae269cde1bfa9a26ad838cf7823d852",
-      "size": 1139,
-      "mtime": 1793868388.7386713,
+      "hash": "4ab64741c692b69ab389660f75f64101e22ff668d596ecbd312d361692855186",
+      "size": 1762,
+      "mtime": 1796216013.0737135,
       "language": "typescript"
     },
     "frontend/src/api/events.ts": {
-      "hash": "74a641a2ad7135e9a92f7077c19b9d2ae846193672b065cbf2280ff5b6dafba6",
-      "size": 3009,
-      "mtime": 1795297069.7525811,
+      "hash": "ef30342b23e3b9adab70ce0f6feffb3e75d94c204425ad957a6b4ad261a394ab",
+      "size": 3047,
+      "mtime": 1795298525.3898633,
       "language": "typescript"
     },
     "frontend/src/api/expenses.ts": {
       "hash": "f0e0e400526de0a5be54c55a86a025a5128b14a396b5e23f474931895f08a443",
       "size": 2424,
-      "mtime": 1795297072.6384768,
+      "mtime": 1795297570.3705418,
       "language": "typescript"
     },
     "frontend/src/api/health.ts": {
@@ -280,9 +286,9 @@
       "language": "typescript"
     },
     "frontend/src/api/summary.ts": {
-      "hash": "e0a389f90cd03857b04a0c96784ef1abbd3a3999bf34103a9bc964aecc0ea2ff",
-      "size": 5740,
-      "mtime": 1795297073.5611565,
+      "hash": "0e8cd87b7ee5d1f3b4442cdd64e1449412a07c6587d50eedd5699f79c7167fc2",
+      "size": 5848,
+      "mtime": 1796216014.2508583,
       "language": "typescript"
     },
     "frontend/src/api/users.ts": {
@@ -354,7 +360,7 @@
     "frontend/src/components/PaymentModal.tsx": {
       "hash": "7d2056030e3d70b00af32b7ba4b5afe3cb0a0c7319714e70e82aad6337b03e41",
       "size": 19268,
-      "mtime": 1795297214.4918728,
+      "mtime": 1795297570.7744904,
       "language": "typescript"
     },
     "frontend/src/components/StatCard.tsx": {
@@ -430,9 +436,9 @@
       "language": "typescript"
     },
     "frontend/src/pages/BeginningEntry.tsx": {
-      "hash": "2a8466cf9201a090fecf27e327a07c18faa9f53970be95ff680d9e172b96e5d0",
-      "size": 88927,
-      "mtime": 1795297300.2914722,
+      "hash": "06add79e0194ece190a34c68e57873d0c6a7543f3c67ad5a2e45e8d9ee4f8568",
+      "size": 113327,
+      "mtime": 1796216299.0841856,
       "language": "typescript"
     },
     "frontend/src/pages/CrackedEggs.tsx": {
@@ -442,9 +448,9 @@
       "language": "typescript"
     },
     "frontend/src/pages/Dashboard.tsx": {
-      "hash": "40bb16a34d2d40e881bc707cb11a2fce380ab0d4e8fd7575693247fe417d3a42",
-      "size": 28305,
-      "mtime": 1794213864.9604852,
+      "hash": "2d66a2ea6a2f9d24a72824f81e497e542446a87b93fcd70fd454fe2b8f81d879",
+      "size": 30312,
+      "mtime": 1796216063.2185805,
       "language": "typescript"
     },
     "frontend/src/pages/EggsReceived.tsx": {
@@ -454,9 +460,9 @@
       "language": "typescript"
     },
     "frontend/src/pages/EndOfDay.tsx": {
-      "hash": "7d0a043018508912a662afeb8f187c117c754ce3f112c2e60d69c37fef23f825",
-      "size": 108543,
-      "mtime": 1795297479.8208144,
+      "hash": "f238afeea855a6f2d80c342fc6759e72258c5215f0fdc7b69b6ec8e4cc9c6da9",
+      "size": 109154,
+      "mtime": 1796216335.2362208,
       "language": "typescript"
     },
     "frontend/src/pages/Entries.tsx": {
@@ -468,7 +474,7 @@
     "frontend/src/pages/Expenses.tsx": {
       "hash": "2fda94eaf2817ab05167c98ddb391b8cd9962eb9575578fc325a15521f0b0888",
       "size": 32559,
-      "mtime": 1795297415.8917909,
+      "mtime": 1795297574.1233222,
       "language": "typescript"
     },
     "frontend/src/pages/Forbidden.tsx": {
@@ -532,9 +538,9 @@
       "language": "typescript"
     },
     "frontend/tests/run_frontend_tests.mjs": {
-      "hash": "50ad057bdf97a3013506ca86743330d838c92b42cff97d1dba15755cb67a2796",
-      "size": 18950,
-      "mtime": 1794085577.0015366,
+      "hash": "58a654df40d7118c61aafee9bbbbdf0c86602e050586c0d32f528ba43a4a6713",
+      "size": 19357,
+      "mtime": 1795448015.4707785,
       "language": "javascript"
     },
     "frontend/vite.config.ts": {

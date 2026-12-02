@@ -63,6 +63,14 @@
 
 ---
 
+### `backend/alembic/versions/007_add_manual_day_adjustments.py`
+
+**Imports (Outgoing Dependencies):** None (isolated from internal imports)
+
+**Imported By:** None (Leaf node or top-level entrypoint)
+
+---
+
 ### `backend/app/__init__.py`
 
 **Imports (Outgoing Dependencies):** None (isolated from internal imports)

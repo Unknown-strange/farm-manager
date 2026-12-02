@@ -87,6 +87,18 @@
 
 ---
 
+## `backend/alembic/versions/007_add_manual_day_adjustments.py`
+
+- **Language**: `python` | **Lines**: 29 | **Size**: 939 bytes
+- **Module Docstring**: *Add actual_received_eggs and has_manual_adjustments to daily_closings.*
+
+### Top-Level Functions
+
+- `def upgrade() -> None` (lines 18–23)
+- `def downgrade() -> None` (lines 26–28)
+
+---
+
 ## `backend/app/__init__.py`
 
 - **Language**: `python` | **Lines**: 2 | **Size**: 45 bytes
@@ -135,27 +147,27 @@
 
 ## `backend/app/main.py`
 
-- **Language**: `python` | **Lines**: 284 | **Size**: 11,872 bytes
+- **Language**: `python` | **Lines**: 299 | **Size**: 12,780 bytes
 - **Module Docstring**: *FastAPI application entrypoint with middleware, routers, and startup checks.*
 
 ### Top-Level Functions
 
-- `def _ensure_borrowed_columns() -> None` (lines 33–105)
+- `def _ensure_borrowed_columns() -> None` (lines 33–120)
   - *Safely adds borrowed-sale columns to egg_events and soft-delete columns to users if upgrading an existing database.*
-- `def _auto_initialize_database() -> None` (lines 108–169)
+- `def _auto_initialize_database() -> None` (lines 123–184)
   - *Automatically creates tables, applies column upgrades, and seeds the default admin & settings if the database is empty.*
-- `async def lifespan(app: FastAPI)` (lines 173–177)
-- `async def http_exception_handler(request: Request, exc: HTTPException)` (lines 202–217)
-- `async def validation_exception_handler(request: Request, exc: RequestValidationError)` (lines 221–229)
-- `async def unhandled_exception_handler(request: Request, exc: Exception)` (lines 233–240)
-- `def health_check(db: Session = Depends(get_db))` (lines 257–283)
+- `async def lifespan(app: FastAPI)` (lines 188–192)
+- `async def http_exception_handler(request: Request, exc: HTTPException)` (lines 217–232)
+- `async def validation_exception_handler(request: Request, exc: RequestValidationError)` (lines 236–244)
+- `async def unhandled_exception_handler(request: Request, exc: Exception)` (lines 248–255)
+- `def health_check(db: Session = Depends(get_db))` (lines 272–298)
   - *System health check endpoint verifying API and database connectivity.*
 
 ---
 
 ## `backend/app/models.py`
 
-- **Language**: `python` | **Lines**: 196 | **Size**: 10,499 bytes
+- **Language**: `python` | **Lines**: 198 | **Size**: 10,685 bytes
 - **Module Docstring**: *SQLAlchemy 2.0 ORM models corresponding to DATABASE_FLOW.md.*
 
 ### Classes
@@ -163,10 +175,10 @@
 - **`class User(Base)`** (lines 27–46)
 - **`class EggEvent(Base)`** (lines 49–88)
 - **`class Expense(Base)`** (lines 91–123)
-- **`class DailyClosing(Base)`** (lines 126–141)
-- **`class Setting(Base)`** (lines 144–156)
-- **`class AuditLog(Base)`** (lines 159–176)
-- **`class DebtPayment(Base)`** (lines 179–195)
+- **`class DailyClosing(Base)`** (lines 126–143)
+- **`class Setting(Base)`** (lines 146–158)
+- **`class AuditLog(Base)`** (lines 161–178)
+- **`class DebtPayment(Base)`** (lines 181–197)
 
 ---
 
@@ -210,23 +222,28 @@
 
 ## `backend/app/routers/closings.py`
 
-- **Language**: `python` | **Lines**: 164 | **Size**: 6,291 bytes
+- **Language**: `python` | **Lines**: 223 | **Size**: 8,726 bytes
 - **Module Docstring**: *Daily closings router: reconciliation, end-of-day counts, and locking days.*
 
 ### Top-Level Functions
 
-- `def get_closing_info(target_date: date, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 20–48)
+- `def _serialize_closing(target_date: date, closing: Optional[DailyClosing], book: Dict[str, Any]) -> ClosingResponse` (lines 21–44)
+- `def get_closing_info(target_date: date, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 48–56)
   - *Returns computed closing stock and current reconciliation status for a date.*
-- `def close_day(target_date: date, payload: CloseDayRequest, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 52–118)
+- `def close_day(target_date: date, payload: CloseDayRequest, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 60–110)
   - *Submits physical egg count, records reconciliation difference, and locks the business date.*
-- `def unlock_day(target_date: date, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 122–163)
+- `def unlock_day(target_date: date, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 114–137)
   - *Unlocks a previously locked day so numbers or entries can be re-adjusted.*
+- `def save_manual_day_adjustments(target_date: date, payload: ManualDayAdjustmentsRequest, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 141–186)
+  - *Saves manual per-day overrides for received eggs, sold eggs, and expenses without requiring a day lock.*
+- `def reset_manual_day_adjustments(target_date: date, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 190–222)
+  - *Clears manual per-day overrides for received eggs, sold eggs, and expenses, reverting to recorded entries.*
 
 ---
 
 ## `backend/app/routers/events.py`
 
-- **Language**: `python` | **Lines**: 534 | **Size**: 19,657 bytes
+- **Language**: `python` | **Lines**: 536 | **Size**: 19,768 bytes
 - **Module Docstring**: *Egg events router: recording sales, receipts, breakages, with scoping and idempotency.*
 
 ### Top-Level Functions
@@ -234,17 +251,17 @@
 - `def _serialize_event(db: Session, event: EggEvent, user_name: Optional[str] = None) -> EventResponse` (lines 37–87)
 - `def check_day_not_locked(db: Session, target_date: date) -> None` (lines 90–97)
   - *Raises 409 Conflict if target_date has already been locked by admin.*
-- `def create_event(payload: EventCreate, idempotency_key: Optional[str] = Header(None, alias='Idempotency-Key'), current_user: User = Depends(require_permission(EVENTS_CREATE)), db: Session = Depends(get_db))` (lines 101–187)
+- `def create_event(payload: EventCreate, idempotency_key: Optional[str] = Header(None, alias='Idempotency-Key'), current_user: User = Depends(require_permission(EVENTS_CREATE)), db: Session = Depends(get_db))` (lines 101–189)
   - *Records an egg event (sale, received, or cracked).*
-- `def list_events(target_date: Optional[date] = Query(None, alias='date'), user_id: Optional[int] = None, event_type: Optional[str] = Query(None, alias='type'), borrowed_only: Optional[bool] = Query(None, alias='borrowed'), paid_filter: Optional[bool] = Query(None, alias='paid'), current_user: User = Depends(require_permission(EVENTS_READ_OWN, EVENTS_READ_ALL)), db: Session = Depends(get_db))` (lines 191–220)
+- `def list_events(target_date: Optional[date] = Query(None, alias='date'), user_id: Optional[int] = None, event_type: Optional[str] = Query(None, alias='type'), borrowed_only: Optional[bool] = Query(None, alias='borrowed'), paid_filter: Optional[bool] = Query(None, alias='paid'), current_user: User = Depends(require_permission(EVENTS_READ_OWN, EVENTS_READ_ALL)), db: Session = Depends(get_db))` (lines 193–222)
   - *Lists egg events, scoped automatically by ownership and optional filters.*
-- `def update_event(event_id: int, payload: EventUpdate, current_user: User = Depends(require_permission(EVENTS_EDIT_OWN, EVENTS_EDIT_ALL)), db: Session = Depends(get_db))` (lines 224–326)
+- `def update_event(event_id: int, payload: EventUpdate, current_user: User = Depends(require_permission(EVENTS_EDIT_OWN, EVENTS_EDIT_ALL)), db: Session = Depends(get_db))` (lines 226–328)
   - *Updates an existing egg event respecting same-day and ownership constraints.*
-- `def mark_borrowed_sale_paid(event_id: int, payload: Optional[PaymentRequest] = Body(default=None), current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 330–436)
+- `def mark_borrowed_sale_paid(event_id: int, payload: Optional[PaymentRequest] = Body(default=None), current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 332–438)
   - *Marks a borrowed (credit) sale as paid in full or in bits (partial payment). Restricted strictly to Admin.*
-- `def mark_borrowed_sale_unpaid(event_id: int, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 440–484)
+- `def mark_borrowed_sale_unpaid(event_id: int, current_user: User = Depends(require_permission(CLOSINGS_MANAGE)), db: Session = Depends(get_db))` (lines 442–486)
   - *Reverts a borrowed (credit) sale back to unpaid status. Restricted strictly to Admin.*
-- `def void_event(event_id: int, current_user: User = Depends(require_permission(EVENTS_VOID_OWN, EVENTS_VOID_ALL)), db: Session = Depends(get_db))` (lines 489–533)
+- `def void_event(event_id: int, current_user: User = Depends(require_permission(EVENTS_VOID_OWN, EVENTS_VOID_ALL)), db: Session = Depends(get_db))` (lines 491–535)
   - *Soft-voids (soft-deletes) an egg event with audit tracking. Records are never hard-deleted.*
 
 ---
@@ -292,15 +309,15 @@
 
 ## `backend/app/routers/settings.py`
 
-- **Language**: `python` | **Lines**: 145 | **Size**: 5,068 bytes
+- **Language**: `python` | **Lines**: 150 | **Size**: 5,236 bytes
 - **Module Docstring**: *Settings router: farm configurations such as eggs per crate and currency.*
 
 ### Top-Level Functions
 
-- `def get_or_create_settings(db: Session) -> Setting` (lines 28–41)
-- `def get_settings_view(current_user: User = Depends(get_current_user), db: Session = Depends(get_db))` (lines 45–50)
+- `def get_or_create_settings(db: Session) -> Setting` (lines 29–42)
+- `def get_settings_view(current_user: User = Depends(get_current_user), db: Session = Depends(get_db))` (lines 46–51)
   - *Returns application configuration for all authenticated users.*
-- `def update_settings(payload: SettingsUpdate, current_user: User = Depends(require_permission(SETTINGS_MANAGE)), db: Session = Depends(get_db))` (lines 54–144)
+- `def update_settings(payload: SettingsUpdate, current_user: User = Depends(require_permission(SETTINGS_MANAGE)), db: Session = Depends(get_db))` (lines 55–149)
   - *Updates farm settings and manual/beginning egg & money balances (Admin only).*
 
 ---
@@ -344,7 +361,7 @@
 
 ## `backend/app/schemas.py`
 
-- **Language**: `python` | **Lines**: 593 | **Size**: 19,717 bytes
+- **Language**: `python` | **Lines**: 616 | **Size**: 20,765 bytes
 - **Module Docstring**: *Pydantic v2 schemas for request validation and response serialization.*
 
 ### Classes
@@ -353,39 +370,40 @@
 - **`class ChangePasswordRequest(BaseModel)`** (lines 16–18)
 - **`class TokenResponse(BaseModel)`** (lines 21–23)
 - **`class MeResponse(BaseModel)`** (lines 26–34)
-- **`class EventCreate(BaseModel)`** (lines 39–77)
-  - `def validate_sold_and_eggs(self)` (lines 52–77)
-- **`class EventUpdate(BaseModel)`** (lines 80–95)
-  - `def validate_update(self)` (lines 90–95)
-- **`class PaymentRequest(BaseModel)`** (lines 98–103)
-- **`class DebtPaymentResponse(BaseModel)`** (lines 106–117)
-- **`class EventResponse(BaseModel)`** (lines 120–165)
-  - `def compute_payment_fields(self)` (lines 148–165)
-- **`class ExpenseCreate(BaseModel)`** (lines 170–196)
-  - `def validate_name_by_category(self)` (lines 179–196)
-- **`class ExpenseCreateResponse(BaseModel)`** (lines 199–202)
-- **`class ExpenseUpdate(BaseModel)`** (lines 205–210)
-- **`class ExpenseResponse(BaseModel)`** (lines 213–253)
-  - `def compute_payment_fields(self)` (lines 238–253)
-- **`class CloseDayRequest(BaseModel)`** (lines 258–263)
-- **`class ClosingResponse(BaseModel)`** (lines 266–282)
-- **`class WorkerSalesSummary(BaseModel)`** (lines 287–292)
-- **`class DailyBookResponse(BaseModel)`** (lines 295–336)
-- **`class DailyFinancialSummaryItem(BaseModel)`** (lines 339–363)
-- **`class DailyEggStockItem(BaseModel)`** (lines 366–375)
-- **`class PeriodExpenseItem(BaseModel)`** (lines 378–411)
-  - `def compute_payment_fields(self)` (lines 396–411)
-- **`class FinancialTransactionItem(BaseModel)`** (lines 414–426)
-- **`class PeriodSummaryResponse(BaseModel)`** (lines 429–467)
-- **`class StaffSummaryResponse(BaseModel)`** (lines 470–474)
-- **`class UserCreate(BaseModel)`** (lines 479–484)
-- **`class UserUpdate(BaseModel)`** (lines 487–491)
-- **`class PasswordResetRequest(BaseModel)`** (lines 494–495)
-- **`class UserResponse(BaseModel)`** (lines 498–549)
-  - `def populate_permissions(cls, data)` (lines 514–549)
-- **`class SettingsResponse(BaseModel)`** (lines 554–561)
-- **`class SettingsUpdate(BaseModel)`** (lines 564–572)
-- **`class ReportRow(BaseModel)`** (lines 577–592)
+- **`class EventCreate(BaseModel)`** (lines 39–87)
+  - `def validate_sold_and_eggs(self)` (lines 53–87)
+- **`class EventUpdate(BaseModel)`** (lines 90–105)
+  - `def validate_update(self)` (lines 100–105)
+- **`class PaymentRequest(BaseModel)`** (lines 108–113)
+- **`class DebtPaymentResponse(BaseModel)`** (lines 116–127)
+- **`class EventResponse(BaseModel)`** (lines 130–175)
+  - `def compute_payment_fields(self)` (lines 158–175)
+- **`class ExpenseCreate(BaseModel)`** (lines 180–206)
+  - `def validate_name_by_category(self)` (lines 189–206)
+- **`class ExpenseCreateResponse(BaseModel)`** (lines 209–212)
+- **`class ExpenseUpdate(BaseModel)`** (lines 215–220)
+- **`class ExpenseResponse(BaseModel)`** (lines 223–263)
+  - `def compute_payment_fields(self)` (lines 248–263)
+- **`class CloseDayRequest(BaseModel)`** (lines 268–274)
+- **`class ManualDayAdjustmentsRequest(BaseModel)`** (lines 277–280)
+- **`class ClosingResponse(BaseModel)`** (lines 283–302)
+- **`class WorkerSalesSummary(BaseModel)`** (lines 307–312)
+- **`class DailyBookResponse(BaseModel)`** (lines 315–359)
+- **`class DailyFinancialSummaryItem(BaseModel)`** (lines 362–386)
+- **`class DailyEggStockItem(BaseModel)`** (lines 389–398)
+- **`class PeriodExpenseItem(BaseModel)`** (lines 401–434)
+  - `def compute_payment_fields(self)` (lines 419–434)
+- **`class FinancialTransactionItem(BaseModel)`** (lines 437–449)
+- **`class PeriodSummaryResponse(BaseModel)`** (lines 452–490)
+- **`class StaffSummaryResponse(BaseModel)`** (lines 493–497)
+- **`class UserCreate(BaseModel)`** (lines 502–507)
+- **`class UserUpdate(BaseModel)`** (lines 510–514)
+- **`class PasswordResetRequest(BaseModel)`** (lines 517–518)
+- **`class UserResponse(BaseModel)`** (lines 521–572)
+  - `def populate_permissions(cls, data)` (lines 537–572)
+- **`class SettingsResponse(BaseModel)`** (lines 577–584)
+- **`class SettingsUpdate(BaseModel)`** (lines 587–595)
+- **`class ReportRow(BaseModel)`** (lines 600–615)
 
 ---
 
@@ -441,49 +459,57 @@
 
 ## `backend/app/services/book.py`
 
-- **Language**: `python` | **Lines**: 1303 | **Size**: 52,835 bytes
+- **Language**: `python` | **Lines**: 1450 | **Size**: 59,139 bytes
 - **Module Docstring**: *Daily book calculations and stock verification logic.*
 
 ### Top-Level Functions
 
 - `def _event_paid_amount_expr()` (lines 14–21)
   - *Effective paid cash amount for a sold EggEvent (NULL-safe for legacy rows and partial payments).*
-- `def _event_unpaid_amount_expr()` (lines 24–32)
+- `def _event_net_cash_effect_expr()` (lines 24–38)
+  - *Net effect of an EggEvent on Money We Have:*
+- `def _event_unpaid_amount_expr()` (lines 41–49)
   - *Remaining unpaid balance for a borrowed sold EggEvent.*
-- `def _expense_paid_amount_expr()` (lines 35–41)
+- `def _expense_paid_amount_expr()` (lines 52–58)
   - *Effective paid cash amount for an Expense (NULL-safe for legacy rows and partial payments).*
-- `def _expense_unpaid_amount_expr()` (lines 44–52)
+- `def _expense_unpaid_amount_expr()` (lines 61–69)
   - *Remaining unpaid balance for a borrowed Expense.*
-- `def get_first_opening_override(db: Session) -> int` (lines 55–58)
+- `def get_first_opening_override(db: Session) -> int` (lines 72–75)
   - *Returns beginning_eggs from settings.*
-- `def get_beginning_money(db: Session) -> Decimal` (lines 61–64)
+- `def get_beginning_money(db: Session) -> Decimal` (lines 78–81)
   - *Returns the manual/beginning cash balance stored in settings.*
-- `def recorded_paid_revenue_on(db: Session, target_date: date) -> Decimal` (lines 69–83)
+- `def recorded_paid_revenue_on(db: Session, target_date: date) -> Decimal` (lines 86–100)
   - *Sum of non-borrowed paid sale amounts recorded on target_date (excluding voided).*
-- `def recorded_expenses_on(db: Session, target_date: date) -> Decimal` (lines 86–95)
+- `def recorded_expenses_on(db: Session, target_date: date) -> Decimal` (lines 103–112)
   - *Sum of non-voided non-borrowed paid expense amounts recorded on target_date.*
-- `def total_incurred_expenses_on(db: Session, target_date: date) -> Decimal` (lines 98–106)
+- `def total_incurred_expenses_on(db: Session, target_date: date) -> Decimal` (lines 115–123)
   - *Sum of all non-voided expenses (paid + borrowed) on target_date.*
-- `def total_paid_revenue_with_borrowed_on(db: Session, target_date: date) -> Decimal` (lines 109–117)
+- `def total_paid_revenue_with_borrowed_on(db: Session, target_date: date) -> Decimal` (lines 126–134)
   - *Sum of all paid sale amounts (cash + paid borrowed) on target_date.*
-- `def recorded_sold_eggs_on(db: Session, target_date: date) -> int` (lines 120–130)
+- `def recorded_received_eggs_on(db: Session, target_date: date) -> int` (lines 137–147)
+  - *Sum of received eggs recorded on target_date that affect physical stock.*
+- `def recorded_sold_eggs_on(db: Session, target_date: date) -> int` (lines 150–160)
   - *Sum of sold eggs recorded on target_date that affect physical stock.*
-- `def get_reconciliation_adjustments(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> Tuple[Decimal, Decimal, int]` (lines 133–173)
+- `def get_reconciliation_adjustments(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> Tuple[Decimal, Decimal, int]` (lines 163–205)
   - *Returns (revenue_adj, expense_adj, sold_eggs_adj) = sum of (actual - recorded) across*
-- `def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = None) -> Decimal` (lines 176–197)
-  - *Calculates all-time paid sales revenue minus all-time non-voided paid expenses (excluding beginning_money),*
-- `def _net_egg_change_case()` (lines 200–205)
-- `def calculate_all_time_net_egg_change(db: Session, up_to_date: Optional[date] = None) -> int` (lines 208–217)
+- `def get_manual_egg_adjustments(db: Session, start_date: Optional[date] = None, end_date: Optional[date] = None) -> Tuple[int, int]` (lines 208–233)
+  - *Returns (received_adj, sold_adj) across locked or manually-adjusted days in [start_date, end_date].*
+- `def get_manual_egg_net_delta(db: Session, start_date_inclusive: Optional[date] = None, start_date_exclusive: Optional[date] = None, end_date_inclusive: Optional[date] = None, end_date_exclusive: Optional[date] = None, exclude_locked_counted: bool = True) -> int` (lines 236–270)
+  - *Returns net egg stock delta = sum((actual_received - rec_received) - (actual_sold - rec_sold))*
+- `def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = None) -> Decimal` (lines 273–295)
+  - *Calculates all-time paid sales revenue (and net cash lent/repaid for money-only loans)*
+- `def _net_egg_change_case()` (lines 298–303)
+- `def calculate_all_time_net_egg_change(db: Session, up_to_date: Optional[date] = None) -> int` (lines 306–317)
   - *Calculates all-time net egg change (received - sold, excluding voided and exclude_from_stock),*
-- `def calculate_opening_stock(db: Session, target_date: date) -> int` (lines 220–271)
+- `def calculate_opening_stock(db: Session, target_date: date) -> int` (lines 320–382)
   - *Calculates the stock at the start of target_date.*
-- `def calculate_closing_stock(db: Session, target_date: date) -> int` (lines 274–288)
+- `def calculate_closing_stock(db: Session, target_date: date) -> int` (lines 385–404)
   - *Calculates the stock at the end of target_date (after target_date's received - sold,*
-- `def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]` (lines 291–565)
+- `def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]` (lines 407–693)
   - *Computes the full daily book for target_date according to the paper-book order.*
-- `def calculate_period_summary(db: Session, start_date: date, end_date: date, period_name: str = 'custom') -> Dict[str, Any]` (lines 568–1280)
+- `def calculate_period_summary(db: Session, start_date: date, end_date: date, period_name: str = 'custom') -> Dict[str, Any]` (lines 696–1427)
   - *Computes aggregated book figures across a date range [start_date, end_date],*
-- `def assert_stock_non_negative(db: Session, target_date: date, proposed_egg_delta: int) -> None` (lines 1283–1302)
+- `def assert_stock_non_negative(db: Session, target_date: date, proposed_egg_delta: int) -> None` (lines 1430–1449)
   - *Ensures that introducing proposed_egg_delta on target_date does not cause stock to fall below zero.*
 
 ---
@@ -538,7 +564,7 @@
 
 ## `backend/tests/test_events_and_book.py`
 
-- **Language**: `python` | **Lines**: 1086 | **Size**: 43,700 bytes
+- **Language**: `python` | **Lines**: 1430 | **Size**: 58,312 bytes
 - **Module Docstring**: *Tests for egg events, idempotency, negative stock protection, and daily book math.*
 
 ### Top-Level Functions
@@ -572,8 +598,12 @@
   - *Verifies that Admin can change either:*
 - `def test_crates_and_borrowed_expenses_lifecycle_and_cash_flow(client, admin_headers)` (lines 887–961)
   - *Verifies that:*
-- `def test_partial_payments_in_bits_for_sales_and_expenses_and_locked_days(client, admin_headers, db_session)` (lines 964–1082)
+- `def test_partial_payments_in_bits_for_sales_and_expenses_and_locked_days(client, admin_headers, db_session)` (lines 964–1129)
   - *Verifies that:*
+- `def test_manual_day_adjustments_propagate_across_all_systems(client, admin_headers, db_session)` (lines 1132–1280)
+  - *Verifies that manually editing a particular day's Received Eggs, Sold Eggs, and Expenses*
+- `def test_manual_day_adjustments_propagate_and_reset(client, admin_headers, db_session)` (lines 1284–1424)
+  - *Tests per-day manual adjustments (received eggs, sold eggs, expenses) without locking,*
 
 ---
 
@@ -676,27 +706,28 @@
 
 ## `frontend/src/api/closings.ts`
 
-- **Language**: `typescript` | **Lines**: 38 | **Size**: 1,139 bytes
+- **Language**: `typescript` | **Lines**: 54 | **Size**: 1,762 bytes
 
 ### Classes
 
-- **`class DailyClosing`** (lines 3–18)
-- **`class CloseDayPayload`** (lines 20–26)
+- **`class DailyClosing`** (lines 3–21)
+- **`class CloseDayPayload`** (lines 23–30)
+- **`class ManualDayAdjustmentsPayload`** (lines 32–36)
 
 ---
 
 ## `frontend/src/api/events.ts`
 
-- **Language**: `typescript` | **Lines**: 112 | **Size**: 3,009 bytes
+- **Language**: `typescript` | **Lines**: 113 | **Size**: 3,047 bytes
 
 ### Classes
 
 - **`class DebtPayment`** (lines 5–15)
 - **`class PaymentPayload`** (lines 17–23)
 - **`class EggEvent`** (lines 25–49)
-- **`class CreateEventPayload`** (lines 51–62)
-- **`class UpdateEventPayload`** (lines 64–72)
-- **`class GetEventsParams`** (lines 74–80)
+- **`class CreateEventPayload`** (lines 51–63)
+- **`class UpdateEventPayload`** (lines 65–73)
+- **`class GetEventsParams`** (lines 75–81)
 
 ---
 
@@ -757,19 +788,19 @@
 
 ## `frontend/src/api/summary.ts`
 
-- **Language**: `typescript` | **Lines**: 207 | **Size**: 5,740 bytes
+- **Language**: `typescript` | **Lines**: 210 | **Size**: 5,848 bytes
 
 ### Classes
 
 - **`class WorkerSalesSummary`** (lines 5–11)
-- **`class DailyBookSummary`** (lines 13–54)
-- **`class DailyFinancialSummaryItem`** (lines 58–83)
-- **`class PeriodExpenseItem`** (lines 85–101)
-- **`class FinancialTransactionItem`** (lines 103–123)
-- **`class DailyEggStockItem`** (lines 125–135)
-- **`class PeriodSummary`** (lines 137–176)
-- **`class StaffSummary`** (lines 178–183)
-- **`class GetPeriodSummaryParams`** (lines 185–190)
+- **`class DailyBookSummary`** (lines 13–57)
+- **`class DailyFinancialSummaryItem`** (lines 61–86)
+- **`class PeriodExpenseItem`** (lines 88–104)
+- **`class FinancialTransactionItem`** (lines 106–126)
+- **`class DailyEggStockItem`** (lines 128–138)
+- **`class PeriodSummary`** (lines 140–179)
+- **`class StaffSummary`** (lines 181–186)
+- **`class GetPeriodSummaryParams`** (lines 188–193)
 
 ---
 
@@ -1092,17 +1123,17 @@
 
 ## `frontend/src/pages/BeginningEntry.tsx`
 
-- **Language**: `typescript` | **Lines**: 1854 | **Size**: 88,927 bytes
+- **Language**: `typescript` | **Lines**: 2330 | **Size**: 113,327 bytes
 
 ### Top-Level Functions
 
-- `def BeginningEntry()` (lines 38–1854)
+- `def BeginningEntry()` (lines 38–2330)
 - `def handleReconcileDateChange(d: string)` (lines 55–65)
-- `def handleMoneyModeChange(mode: 'exact_present' | 'beginning_base')` (lines 200–208)
-- `def handleEggModeChange(mode: 'exact_present' | 'opening_day' | 'beginning_base')` (lines 210–219)
-- `def handleEggOpeningDateChange(newDate: string)` (lines 221–223)
-- `def openSalePaymentModal(ev: EggEvent)` (lines 518–531)
-- `def openExpensePaymentModal(exp: Expense)` (lines 533–546)
+- `def handleMoneyModeChange(mode: 'exact_present' | 'beginning_base')` (lines 299–307)
+- `def handleEggModeChange(mode: 'exact_present' | 'opening_day' | 'beginning_base')` (lines 309–318)
+- `def handleEggOpeningDateChange(newDate: string)` (lines 320–322)
+- `def openSalePaymentModal(ev: EggEvent)` (lines 630–646)
+- `def openExpensePaymentModal(exp: Expense)` (lines 648–661)
 
 ---
 
@@ -1119,11 +1150,11 @@
 
 ## `frontend/src/pages/Dashboard.tsx`
 
-- **Language**: `typescript` | **Lines**: 576 | **Size**: 28,305 bytes
+- **Language**: `typescript` | **Lines**: 609 | **Size**: 30,312 bytes
 
 ### Top-Level Functions
 
-- `def Dashboard()` (lines 29–576)
+- `def Dashboard()` (lines 29–609)
 - `def handleOutside(e: MouseEvent)` (lines 39–43)
 - `def handleDateChange(newDate: string)` (lines 48–50)
 
@@ -1142,15 +1173,15 @@
 
 ## `frontend/src/pages/EndOfDay.tsx`
 
-- **Language**: `typescript` | **Lines**: 1906 | **Size**: 108,543 bytes
+- **Language**: `typescript` | **Lines**: 1917 | **Size**: 109,154 bytes
 
 ### Top-Level Functions
 
-- `def EndOfDay()` (lines 38–1906)
-- `def openSalePaymentModal(ev: EggEvent)` (lines 158–171)
-- `def openExpensePaymentModal(exp: Expense)` (lines 173–186)
-- `def getNormExpCat(e: { category: string; name?: string }) -> 'feed' | 'crates' | 'other'` (lines 214–223)
-- `def parseQty(q?: string | null)` (lines 256–260)
+- `def EndOfDay()` (lines 38–1917)
+- `def openSalePaymentModal(ev: EggEvent)` (lines 158–174)
+- `def openExpensePaymentModal(exp: Expense)` (lines 176–189)
+- `def getNormExpCat(e: { category: string; name?: string }) -> 'feed' | 'crates' | 'other'` (lines 217–226)
+- `def parseQty(q?: string | null)` (lines 259–263)
 
 ---
 
@@ -1306,7 +1337,7 @@
 
 ## `frontend/tests/run_frontend_tests.mjs`
 
-- **Language**: `javascript` | **Lines**: 344 | **Size**: 18,950 bytes
+- **Language**: `javascript` | **Lines**: 347 | **Size**: 19,357 bytes
 
 ### Top-Level Functions
 

@@ -268,9 +268,16 @@ class ExpenseResponse(BaseModel):
 class CloseDayRequest(BaseModel):
     counted_eggs: int = Field(..., ge=0)
     opening_override: Optional[int] = None
+    actual_received_eggs: Optional[int] = Field(None, ge=0)
     actual_revenue: Optional[Decimal] = None
     actual_expenses: Optional[Decimal] = None
     actual_sold_eggs: Optional[int] = Field(None, ge=0)
+
+
+class ManualDayAdjustmentsRequest(BaseModel):
+    actual_received_eggs: Optional[int] = Field(None, ge=0)
+    actual_sold_eggs: Optional[int] = Field(None, ge=0)
+    actual_expenses: Optional[Decimal] = Field(None, ge=0)
 
 
 class ClosingResponse(BaseModel):
@@ -279,12 +286,15 @@ class ClosingResponse(BaseModel):
     closing_eggs: Optional[int] = None
     counted_eggs: Optional[int] = None
     difference_eggs: Optional[int] = None
+    actual_received_eggs: Optional[int] = None
     actual_revenue: Optional[Decimal] = None
     actual_expenses: Optional[Decimal] = None
     actual_sold_eggs: Optional[int] = None
+    recorded_received_eggs: Optional[int] = None
     recorded_revenue: Optional[Decimal] = None
     recorded_expenses: Optional[Decimal] = None
     recorded_sold_eggs: Optional[int] = None
+    has_manual_adjustments: bool = False
     locked: bool
     closed_by: Optional[int] = None
     closed_at: Optional[datetime] = None
@@ -330,10 +340,13 @@ class DailyBookResponse(BaseModel):
     net_margin: Decimal
     projected_net_margin: Decimal = Decimal("0.00")
     locked: bool
+    has_manual_adjustments: bool = False
     counted_eggs: Optional[int] = None
+    actual_received_eggs: Optional[int] = None
     actual_revenue: Optional[Decimal] = None
     actual_expenses: Optional[Decimal] = None
     actual_sold_eggs: Optional[int] = None
+    recorded_gotten: Optional[int] = None
     recorded_revenue: Optional[Decimal] = None
     recorded_expenses: Optional[Decimal] = None
     recorded_sold: Optional[int] = None

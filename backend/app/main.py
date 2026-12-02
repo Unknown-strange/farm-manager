@@ -82,12 +82,16 @@ def _ensure_borrowed_columns() -> None:
         if "daily_closings" in table_names:
             dc_cols = {c["name"] for c in insp.get_columns("daily_closings")}
             with engine.begin() as conn:
+                if "actual_received_eggs" not in dc_cols:
+                    conn.execute(text("ALTER TABLE daily_closings ADD COLUMN actual_received_eggs INTEGER"))
                 if "actual_revenue" not in dc_cols:
                     conn.execute(text("ALTER TABLE daily_closings ADD COLUMN actual_revenue NUMERIC(12, 2)"))
                 if "actual_expenses" not in dc_cols:
                     conn.execute(text("ALTER TABLE daily_closings ADD COLUMN actual_expenses NUMERIC(12, 2)"))
                 if "actual_sold_eggs" not in dc_cols:
                     conn.execute(text("ALTER TABLE daily_closings ADD COLUMN actual_sold_eggs INTEGER"))
+                if "has_manual_adjustments" not in dc_cols:
+                    conn.execute(text("ALTER TABLE daily_closings ADD COLUMN has_manual_adjustments BOOLEAN NOT NULL DEFAULT FALSE"))
         if "expenses" in table_names:
             e_cols = {c["name"] for c in insp.get_columns("expenses")}
             with engine.begin() as conn:
