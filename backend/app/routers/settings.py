@@ -8,20 +8,22 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import DailyClosing, EggEvent, Setting, User
-from app.permissions import SETTINGS_MANAGE
+from app.permissions import SETTINGS_MANAGE, SUMMARY_READ_ALL, has_permission
 from app.schemas import SettingsResponse, SettingsUpdate
 from app.security import (
     get_business_date,
     get_current_user,
+    get_user_permissions,
     require_permission,
 )
 from app.services.audit import record_audit
 from app.services.book import (
     _net_egg_change_case,
-    calculate_all_time_net_cash_flow,
     calculate_all_time_net_egg_change,
-    get_manual_egg_net_delta,
+    egg_override_net,
 )
+from app.services.cashbook import CashBalances
+from app.services.feed import feed_moved_kg, lock_feed
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -48,7 +50,10 @@ def get_settings_view(
     db: Session = Depends(get_db),
 ):
     """Returns application configuration for all authenticated users."""
-    return get_or_create_settings(db)
+    response = SettingsResponse.model_validate(get_or_create_settings(db))
+    if not has_permission(get_user_permissions(current_user), SUMMARY_READ_ALL):
+        response.beginning_money = None
+    return response
 
 
 @router.patch("", response_model=SettingsResponse)
@@ -65,6 +70,7 @@ def update_settings(
         "currency": setting.currency,
         "beginning_eggs": setting.beginning_eggs,
         "beginning_money": str(setting.beginning_money),
+        "beginning_feed_kg": str(setting.beginning_feed_kg),
     }
 
     if payload.eggs_per_crate is not None:
@@ -107,11 +113,7 @@ def update_settings(
                 )
             )
             or 0
-        ) + get_manual_egg_net_delta(
-            db,
-            start_date_inclusive=ref_date,
-            end_date_inclusive=ref_date,
-        )
+        ) + egg_override_net(db, ref_date, ref_date)
         needed_opening = payload.target_present_eggs - day_net
         closing = db.get(DailyClosing, ref_date)
         if not closing:
@@ -127,8 +129,13 @@ def update_settings(
     if payload.beginning_money is not None:
         setting.beginning_money = round(Decimal(payload.beginning_money), 2)
     if payload.target_present_money is not None:
-        net_flow = calculate_all_time_net_cash_flow(db)
-        setting.beginning_money = round(Decimal(payload.target_present_money) - net_flow, 2)
+        setting.beginning_money = round(
+            setting.beginning_money + Decimal(payload.target_present_money) - CashBalances(db).total(), 2
+        )
+
+    if payload.target_present_feed_kg is not None:
+        lock_feed(db)
+        setting.beginning_feed_kg = payload.target_present_feed_kg - feed_moved_kg(db)
 
     record_audit(
         db=db,
@@ -142,6 +149,7 @@ def update_settings(
             "currency": setting.currency,
             "beginning_eggs": setting.beginning_eggs,
             "beginning_money": str(setting.beginning_money),
+            "beginning_feed_kg": str(setting.beginning_feed_kg),
         },
     )
     db.commit()

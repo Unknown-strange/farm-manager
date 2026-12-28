@@ -26,4 +26,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_column('daily_closings', 'has_manual_adjustments')
     op.drop_column('daily_closings', 'actual_received_eggs')
-

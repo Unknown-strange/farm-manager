@@ -33,10 +33,10 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-form
       }}
     >
       <div
-        className={`bg-card rounded-md shadow-modal w-full ${maxWidth} max-h-[90vh] overflow-y-auto`}
+        className={`bg-card rounded-md shadow-modal w-full ${maxWidth} max-h-[90dvh] overflow-y-auto`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-border">
           <h2 className="text-title-section text-ink">{title}</h2>
           <button
             onClick={onClose}
@@ -47,7 +47,7 @@ export function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-form
           </button>
         </div>
         {/* Body */}
-        <div className="px-6 py-5">{children}</div>
+        <div className="px-4 sm:px-6 py-5">{children}</div>
       </div>
     </div>
   )

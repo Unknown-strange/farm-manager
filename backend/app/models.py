@@ -16,6 +16,7 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     Text,
+    event,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -64,6 +65,7 @@ class EggEvent(Base):
     amount_paid: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True, default=None)
     paid_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    payment_method: Mapped[str] = mapped_column(Text, nullable=False, default="physical", server_default="physical")
     exclude_from_stock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     voided: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     voided_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
@@ -101,6 +103,9 @@ class Expense(Base):
     amount_paid: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True, default=None)
     paid_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    payment_method: Mapped[str] = mapped_column(Text, nullable=False, default="physical", server_default="physical")
+    # Feed bought with this expense; NULL for non-feed and for purchases made before feed was tracked
+    feed_kg: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
     voided: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -116,7 +121,6 @@ class Expense(Base):
     payments: Mapped[list["DebtPayment"]] = relationship("DebtPayment", back_populates="expense", cascade="all, delete-orphan")
 
     __table_args__ = (
-        CheckConstraint("category IN ('feed', 'crates', 'other', 'borrowed')", name="check_expense_category"),
         CheckConstraint("amount >= 0", name="check_expense_amount_positive"),
         Index("ix_expenses_business_date_category", "business_date", "category"),
         Index("ix_expenses_created_by_business_date", "created_by", "business_date"),
@@ -136,6 +140,8 @@ class DailyClosing(Base):
     actual_expenses: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     actual_sold_eggs: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     has_manual_adjustments: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    counted_physical: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    counted_ecash: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     closed_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -151,6 +157,9 @@ class Setting(Base):
     currency: Mapped[str] = mapped_column(Text, nullable=False, default="GH₵")
     beginning_eggs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     beginning_money: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    beginning_feed_kg: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default="0"
+    )
 
     __table_args__ = (
         CheckConstraint("id = 1", name="check_settings_single_row"),
@@ -185,6 +194,7 @@ class DebtPayment(Base):
     event_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("egg_events.id"), nullable=True, index=True)
     expense_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("expenses.id"), nullable=True, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    payment_method: Mapped[str] = mapped_column(Text, nullable=False, default="physical", server_default="physical")
     payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
@@ -196,3 +206,76 @@ class DebtPayment(Base):
     expense: Mapped[Optional["Expense"]] = relationship("Expense", back_populates="payments")
     creator: Mapped[Optional["User"]] = relationship("User", foreign_keys=[created_by])
 
+
+class ExpenseCategory(Base):
+    __tablename__ = "expense_categories"
+
+    slug: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+DEFAULT_EXPENSE_CATEGORIES = [
+    {"slug": "feed", "name": "Feed", "is_active": True},
+    {"slug": "crates", "name": "Crates", "is_active": True},
+    {"slug": "other", "name": "Other", "is_active": True},
+]
+
+
+@event.listens_for(ExpenseCategory.__table__, "after_create")
+def _add_default_categories(table, connection, **_):
+    connection.execute(table.insert(), DEFAULT_EXPENSE_CATEGORIES)
+
+
+class CashMovement(Base):
+    """Money moved outside sales and expenses. Only from_method: out. Only to_method: in. Both: transfer."""
+
+    __tablename__ = "cash_movements"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    from_method: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    to_method: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    # Set on corrections made by counting money at day close, so unlocking can reverse them
+    closing_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    voided: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    voided_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('owner_in', 'owner_out', 'other_income', 'transfer', 'correction')", name="check_cash_movement_kind"
+        ),
+        CheckConstraint("amount > 0", name="check_cash_movement_amount_positive"),
+        CheckConstraint(
+            "(from_method IS NOT NULL OR to_method IS NOT NULL) AND (from_method IS NULL OR to_method IS NULL OR from_method <> to_method)",
+            name="check_cash_movement_methods",
+        ),
+    )
+
+
+class FeedUsage(Base):
+    __tablename__ = "feed_usage"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    kg: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    voided: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    voided_by: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    creator: Mapped["User"] = relationship("User", foreign_keys=[created_by])
+
+    __table_args__ = (CheckConstraint("kg > 0", name="check_feed_usage_positive"),)

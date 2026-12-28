@@ -1,72 +1,28 @@
 """Daily book calculations and stock verification logic."""
 
+from bisect import bisect_right
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, func, not_, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import DailyClosing, DebtPayment, EggEvent, Expense, Setting, User
-
-
-def _event_paid_amount_expr():
-    """Effective paid cash amount for a sold EggEvent (NULL-safe for legacy rows and partial payments)."""
-    return case(
-        (EggEvent.type != "sold", Decimal("0.00")),
-        (EggEvent.amount_paid.isnot(None), EggEvent.amount_paid),
-        (EggEvent.paid.is_(True), func.coalesce(EggEvent.amount, 0)),
-        else_=Decimal("0.00"),
-    )
-
-
-def _event_net_cash_effect_expr():
-    """Net effect of an EggEvent on Money We Have:
-    - For egg sales (eggs > 0): +paid_amount
-    - For money borrowed from us (eggs == 0, is_borrowed == True): (amount_paid - amount),
-      meaning it reduces Money We Have by `amount` when borrowed, and increases Money We Have
-      by each bit paid as it is repaid."""
-    paid_expr = _event_paid_amount_expr()
-    return case(
-        (EggEvent.type != "sold", Decimal("0.00")),
-        (
-            and_(EggEvent.is_borrowed.is_(True), EggEvent.eggs == 0),
-            paid_expr - func.coalesce(EggEvent.amount, 0),
-        ),
-        else_=paid_expr,
-    )
-
-
-def _event_unpaid_amount_expr():
-    """Remaining unpaid balance for a borrowed sold EggEvent."""
-    return case(
-        (
-            and_(EggEvent.type == "sold", EggEvent.is_borrowed.is_(True), EggEvent.paid.is_(False)),
-            func.coalesce(EggEvent.amount, 0) - func.coalesce(EggEvent.amount_paid, 0),
-        ),
-        else_=Decimal("0.00"),
-    )
-
-
-def _expense_paid_amount_expr():
-    """Effective paid cash amount for an Expense (NULL-safe for legacy rows and partial payments)."""
-    return case(
-        (Expense.amount_paid.isnot(None), Expense.amount_paid),
-        (Expense.paid.is_(True), Expense.amount),
-        else_=Decimal("0.00"),
-    )
-
-
-def _expense_unpaid_amount_expr():
-    """Remaining unpaid balance for a borrowed Expense."""
-    return case(
-        (
-            Expense.paid.is_(False),
-            Expense.amount - func.coalesce(Expense.amount_paid, 0),
-        ),
-        else_=Decimal("0.00"),
-    )
+from app.services.cashbook import (
+    ZERO,
+    CashBalances,
+    _between,
+    _dec,
+    _event_paid_amount_expr,
+    _event_unpaid_amount_expr,
+    _expense_paid_amount_expr,
+    _expense_unpaid_amount_expr,
+    _override_days,
+    get_beginning_money,
+    money_overrides_by_day,
+)
 
 
 def get_first_opening_override(db: Session) -> int:
@@ -75,224 +31,52 @@ def get_first_opening_override(db: Session) -> int:
     return int(setting.beginning_eggs) if setting and setting.beginning_eggs else 0
 
 
-def get_beginning_money(db: Session) -> Decimal:
-    """Returns the manual/beginning cash balance stored in settings."""
-    setting = db.get(Setting, 1)
-    return Decimal(str(setting.beginning_money)) if setting and setting.beginning_money is not None else Decimal("0.00")
-
-
-# --- Recorded (raw ledger) figures for a single date ---
-
-def recorded_paid_revenue_on(db: Session, target_date: date) -> Decimal:
-    """Sum of non-borrowed paid sale amounts recorded on target_date (excluding voided)."""
-    val = db.scalar(
-        select(
-            func.coalesce(
-                func.sum(_event_paid_amount_expr()),
-                0,
+def egg_overrides_by_day(
+    db: Session,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+) -> Dict[date, Tuple[int, int]]:
+    """Returns {day: (received_adj, sold_adj)}, each being actual - recorded, for overridden days."""
+    closings = [
+        c
+        for c in _override_days(db, start_date, end_date)
+        if c.actual_received_eggs is not None or c.actual_sold_eggs is not None
+    ]
+    if not closings:
+        return {}
+    recorded = {
+        r.day: (int(r.received or 0), int(r.sold or 0))
+        for r in db.execute(
+            select(
+                EggEvent.business_date.label("day"),
+                func.sum(case((EggEvent.type == "received", EggEvent.eggs), else_=0)).label("received"),
+                func.sum(case((EggEvent.type == "sold", EggEvent.eggs), else_=0)).label("sold"),
             )
-        ).where(
-            EggEvent.business_date == target_date,
-            EggEvent.voided.is_(False),
-            EggEvent.is_borrowed.is_(False),
+            .where(
+                EggEvent.voided.is_(False),
+                EggEvent.exclude_from_stock.is_(False),
+                *_between(EggEvent.business_date, start_date, end_date),
+            )
+            .group_by(EggEvent.business_date)
         )
-    ) or 0
-    return Decimal(str(val))
-
-
-def recorded_expenses_on(db: Session, target_date: date) -> Decimal:
-    """Sum of non-voided non-borrowed paid expense amounts recorded on target_date."""
-    val = db.scalar(
-        select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
-            Expense.business_date == target_date,
-            Expense.voided.is_(False),
-            Expense.is_borrowed.is_(False),
+    }
+    result = {}
+    for c in closings:
+        received, sold = recorded.get(c.business_date, (0, 0))
+        result[c.business_date] = (
+            int(c.actual_received_eggs) - received if c.actual_received_eggs is not None else 0,
+            int(c.actual_sold_eggs) - sold if c.actual_sold_eggs is not None else 0,
         )
-    ) or 0
-    return Decimal(str(val))
+    return result
 
 
-def total_incurred_expenses_on(db: Session, target_date: date) -> Decimal:
-    """Sum of all non-voided expenses (paid + borrowed) on target_date."""
-    val = db.scalar(
-        select(func.coalesce(func.sum(Expense.amount), 0)).where(
-            Expense.business_date == target_date,
-            Expense.voided.is_(False),
-        )
-    ) or 0
-    return Decimal(str(val))
-
-
-def total_paid_revenue_with_borrowed_on(db: Session, target_date: date) -> Decimal:
-    """Sum of all paid sale amounts (cash + paid borrowed) on target_date."""
-    val = db.scalar(
-        select(func.coalesce(func.sum(_event_paid_amount_expr()), 0)).where(
-            EggEvent.business_date == target_date,
-            EggEvent.voided.is_(False),
-        )
-    ) or 0
-    return Decimal(str(val))
-
-
-def recorded_received_eggs_on(db: Session, target_date: date) -> int:
-    """Sum of received eggs recorded on target_date that affect physical stock."""
-    val = db.scalar(
-        select(func.coalesce(func.sum(EggEvent.eggs), 0)).where(
-            EggEvent.business_date == target_date,
-            EggEvent.type == "received",
-            EggEvent.voided.is_(False),
-            EggEvent.exclude_from_stock.is_(False),
-        )
-    ) or 0
-    return int(val)
-
-
-def recorded_sold_eggs_on(db: Session, target_date: date) -> int:
-    """Sum of sold eggs recorded on target_date that affect physical stock."""
-    val = db.scalar(
-        select(func.coalesce(func.sum(EggEvent.eggs), 0)).where(
-            EggEvent.business_date == target_date,
-            EggEvent.type == "sold",
-            EggEvent.voided.is_(False),
-            EggEvent.exclude_from_stock.is_(False),
-        )
-    ) or 0
-    return int(val)
-
-
-def get_reconciliation_adjustments(
+def egg_override_net(
     db: Session,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-) -> Tuple[Decimal, Decimal, int]:
-    """Returns (revenue_adj, expense_adj, sold_eggs_adj) = sum of (actual - recorded) across
-    locked or manually-adjusted days, optionally restricted to [start_date, end_date]."""
-    stmt = select(DailyClosing).where(
-        or_(DailyClosing.locked.is_(True), DailyClosing.has_manual_adjustments.is_(True)),
-        or_(
-            DailyClosing.actual_revenue.isnot(None),
-            DailyClosing.actual_expenses.isnot(None),
-            DailyClosing.actual_sold_eggs.isnot(None),
-            DailyClosing.actual_received_eggs.isnot(None),
-        ),
-    )
-    if start_date is not None:
-        stmt = stmt.where(DailyClosing.business_date >= start_date)
-    if end_date is not None:
-        stmt = stmt.where(DailyClosing.business_date <= end_date)
-
-    revenue_adj = Decimal("0.00")
-    expense_adj = Decimal("0.00")
-    sold_adj = 0
-    for c in db.scalars(stmt).all():
-        if c.locked and c.actual_revenue is not None:
-            act_rev = Decimal(str(c.actual_revenue))
-            non_borrowed_rev = recorded_paid_revenue_on(db, c.business_date)
-            all_paid_rev = total_paid_revenue_with_borrowed_on(db, c.business_date)
-            # If actual_revenue was simply auto-filled with the day's recorded revenue, no manual override occurred
-            if act_rev != non_borrowed_rev and act_rev != all_paid_rev:
-                revenue_adj += act_rev - non_borrowed_rev
-        if c.actual_expenses is not None:
-            act_exp = Decimal(str(c.actual_expenses))
-            non_borrowed_exp = recorded_expenses_on(db, c.business_date)
-            all_incurred_exp = total_incurred_expenses_on(db, c.business_date)
-            if c.has_manual_adjustments:
-                expense_adj += act_exp - non_borrowed_exp
-            elif act_exp != non_borrowed_exp and act_exp != all_incurred_exp:
-                expense_adj += act_exp - non_borrowed_exp
-        if c.actual_sold_eggs is not None:
-            sold_adj += int(c.actual_sold_eggs) - recorded_sold_eggs_on(db, c.business_date)
-    return revenue_adj, expense_adj, sold_adj
-
-
-def get_manual_egg_adjustments(
-    db: Session,
-    start_date: Optional[date] = None,
-    end_date: Optional[date] = None,
-) -> Tuple[int, int]:
-    """Returns (received_adj, sold_adj) across locked or manually-adjusted days in [start_date, end_date]."""
-    stmt = select(DailyClosing).where(
-        or_(DailyClosing.locked.is_(True), DailyClosing.has_manual_adjustments.is_(True)),
-        or_(
-            DailyClosing.actual_received_eggs.isnot(None),
-            DailyClosing.actual_sold_eggs.isnot(None),
-        ),
-    )
-    if start_date is not None:
-        stmt = stmt.where(DailyClosing.business_date >= start_date)
-    if end_date is not None:
-        stmt = stmt.where(DailyClosing.business_date <= end_date)
-
-    received_adj = 0
-    sold_adj = 0
-    for c in db.scalars(stmt).all():
-        if c.actual_received_eggs is not None:
-            received_adj += int(c.actual_received_eggs) - recorded_received_eggs_on(db, c.business_date)
-        if c.actual_sold_eggs is not None:
-            sold_adj += int(c.actual_sold_eggs) - recorded_sold_eggs_on(db, c.business_date)
-    return received_adj, sold_adj
-
-
-def get_manual_egg_net_delta(
-    db: Session,
-    start_date_inclusive: Optional[date] = None,
-    start_date_exclusive: Optional[date] = None,
-    end_date_inclusive: Optional[date] = None,
-    end_date_exclusive: Optional[date] = None,
-    exclude_locked_counted: bool = True,
 ) -> int:
-    """Returns net egg stock delta = sum((actual_received - rec_received) - (actual_sold - rec_sold))
-    for days with active manual egg overrides."""
-    stmt = select(DailyClosing).where(
-        or_(DailyClosing.locked.is_(True), DailyClosing.has_manual_adjustments.is_(True)),
-        or_(
-            DailyClosing.actual_received_eggs.isnot(None),
-            DailyClosing.actual_sold_eggs.isnot(None),
-        ),
-    )
-    if start_date_inclusive is not None:
-        stmt = stmt.where(DailyClosing.business_date >= start_date_inclusive)
-    if start_date_exclusive is not None:
-        stmt = stmt.where(DailyClosing.business_date > start_date_exclusive)
-    if end_date_inclusive is not None:
-        stmt = stmt.where(DailyClosing.business_date <= end_date_inclusive)
-    if end_date_exclusive is not None:
-        stmt = stmt.where(DailyClosing.business_date < end_date_exclusive)
-
-    net_delta = 0
-    for c in db.scalars(stmt).all():
-        if exclude_locked_counted and c.locked and c.counted_eggs is not None:
-            continue
-        if c.actual_received_eggs is not None:
-            net_delta += int(c.actual_received_eggs) - recorded_received_eggs_on(db, c.business_date)
-        if c.actual_sold_eggs is not None:
-            net_delta -= int(c.actual_sold_eggs) - recorded_sold_eggs_on(db, c.business_date)
-    return net_delta
-
-
-def calculate_all_time_net_cash_flow(db: Session, up_to_date: Optional[date] = None) -> Decimal:
-    """Calculates all-time paid sales revenue (and net cash lent/repaid for money-only loans)
-    minus all-time non-voided paid expenses (excluding beginning_money),
-    corrected by reconciled actual figures on locked days, optionally restricted to dates <= up_to_date."""
-    sales_stmt = select(
-        func.coalesce(
-            func.sum(_event_net_cash_effect_expr()),
-            0,
-        )
-    ).where(EggEvent.voided.is_(False))
-    if up_to_date is not None:
-        sales_stmt = sales_stmt.where(EggEvent.business_date <= up_to_date)
-    paid_sales = db.scalar(sales_stmt) or 0
-
-    exp_stmt = select(func.coalesce(func.sum(_expense_paid_amount_expr()), 0)).where(
-        Expense.voided.is_(False),
-    )
-    if up_to_date is not None:
-        exp_stmt = exp_stmt.where(Expense.business_date <= up_to_date)
-    all_expenses = db.scalar(exp_stmt) or 0
-
-    revenue_adj, expense_adj, _ = get_reconciliation_adjustments(db, end_date=up_to_date)
-    return (Decimal(str(paid_sales)) + revenue_adj) - (Decimal(str(all_expenses)) + expense_adj)
+    """Net stock effect of the egg overrides in the range."""
+    return sum(received - sold for received, sold in egg_overrides_by_day(db, start_date, end_date).values())
 
 
 def _net_egg_change_case():
@@ -313,95 +97,100 @@ def calculate_all_time_net_egg_change(db: Session, up_to_date: Optional[date] = 
     if up_to_date is not None:
         stmt = stmt.where(EggEvent.business_date <= up_to_date)
     raw_net = int(db.scalar(stmt) or 0)
-    manual_delta = get_manual_egg_net_delta(db, end_date_inclusive=up_to_date, exclude_locked_counted=False)
+    manual_delta = egg_override_net(db, end_date=up_to_date)
     return raw_net + manual_delta
 
 
+class StockLedger:
+    """Opening and closing egg stock for any day up to `up_to`, from a fixed number of queries.
+
+    Each day opens with the previous day's closing unless it has an opening override, and closes
+    with opening + received - sold unless it is locked with a physical count."""
+
+    def __init__(self, db: Session, up_to: date):
+        net = {
+            r.day: int(r.net or 0)
+            for r in db.execute(
+                select(EggEvent.business_date.label("day"), func.sum(_net_egg_change_case()).label("net"))
+                .where(
+                    EggEvent.business_date <= up_to,
+                    EggEvent.voided.is_(False),
+                    EggEvent.exclude_from_stock.is_(False),
+                )
+                .group_by(EggEvent.business_date)
+            )
+        }
+        for day, (received, sold) in egg_overrides_by_day(db, end_date=up_to).items():
+            net[day] = net.get(day, 0) + received - sold
+        anchors = {
+            c.business_date: c
+            for c in db.scalars(
+                select(DailyClosing).where(
+                    DailyClosing.business_date <= up_to,
+                    or_(
+                        and_(DailyClosing.locked.is_(True), DailyClosing.counted_eggs.isnot(None)),
+                        DailyClosing.opening_override.isnot(None),
+                    ),
+                )
+            )
+        }
+        self._beginning = get_first_opening_override(db)
+        self._days = sorted(net.keys() | anchors.keys())
+        self._stock: List[Tuple[int, int]] = []
+        stock = self._beginning
+        for day in self._days:
+            anchor = anchors.get(day)
+            opening = int(anchor.opening_override) if anchor and anchor.opening_override is not None else stock
+            if anchor and anchor.locked and anchor.counted_eggs is not None:
+                stock = int(anchor.counted_eggs)
+            else:
+                stock = opening + net.get(day, 0)
+            self._stock.append((opening, stock))
+
+    def day(self, target: date) -> Tuple[int, int]:
+        """Returns (opening, closing) for the given day."""
+        i = bisect_right(self._days, target) - 1
+        if i < 0:
+            return self._beginning, self._beginning
+        if self._days[i] == target:
+            return self._stock[i]
+        carried = self._stock[i][1]
+        return carried, carried
+
+
 def calculate_opening_stock(db: Session, target_date: date) -> int:
-    """Calculates the stock at the start of target_date.
-
-    1. If target_date itself has an explicit opening_override in DailyClosing, return it directly.
-    2. Otherwise, if a prior day (< target_date) has either a locked physical count or an explicit
-       opening_override, use the most recent one as the anchor.
-    3. Otherwise accumulate from setting.beginning_eggs."""
-    direct = db.get(DailyClosing, target_date)
-    if direct is not None and direct.opening_override is not None:
-        return int(direct.opening_override)
-
-    anchor = db.scalar(
-        select(DailyClosing)
-        .where(
-            DailyClosing.business_date < target_date,
-            or_(
-                and_(DailyClosing.locked.is_(True), DailyClosing.counted_eggs.isnot(None)),
-                DailyClosing.opening_override.isnot(None),
-            ),
-        )
-        .order_by(DailyClosing.business_date.desc())
-        .limit(1)
-    )
-
-    if anchor is not None:
-        if anchor.locked and anchor.counted_eggs is not None:
-            stmt = select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where(
-                EggEvent.business_date > anchor.business_date,
-                EggEvent.business_date < target_date,
-                EggEvent.voided.is_(False),
-                EggEvent.exclude_from_stock.is_(False),
-            )
-            manual_delta = get_manual_egg_net_delta(
-                db,
-                start_date_exclusive=anchor.business_date,
-                end_date_exclusive=target_date,
-            )
-            return int(anchor.counted_eggs) + int(db.scalar(stmt) or 0) + manual_delta
-        elif anchor.opening_override is not None:
-            stmt = select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where(
-                EggEvent.business_date >= anchor.business_date,
-                EggEvent.business_date < target_date,
-                EggEvent.voided.is_(False),
-                EggEvent.exclude_from_stock.is_(False),
-            )
-            manual_delta = get_manual_egg_net_delta(
-                db,
-                start_date_inclusive=anchor.business_date,
-                end_date_exclusive=target_date,
-            )
-            return int(anchor.opening_override) + int(db.scalar(stmt) or 0) + manual_delta
-
-    first_override = get_first_opening_override(db)
-
-    # Net change for all dates < target_date (excluding historical debt entries marked exclude_from_stock)
-    stmt = select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where(
-        EggEvent.business_date < target_date,
-        EggEvent.voided.is_(False),
-        EggEvent.exclude_from_stock.is_(False),
-    )
-    prior_net_change = db.scalar(stmt) or 0
-    manual_delta = get_manual_egg_net_delta(db, end_date_exclusive=target_date)
-    return first_override + prior_net_change + manual_delta
+    """Stock at the start of target_date."""
+    return StockLedger(db, target_date).day(target_date)[0]
 
 
 def calculate_closing_stock(db: Session, target_date: date) -> int:
-    """Calculates the stock at the end of target_date (after target_date's received - sold,
-    or locked physical count on target_date)."""
-    closing_rec = db.get(DailyClosing, target_date)
-    if closing_rec is not None and closing_rec.locked and closing_rec.counted_eggs is not None:
-        return int(closing_rec.counted_eggs)
+    """Stock at the end of target_date."""
+    return StockLedger(db, target_date).day(target_date)[1]
 
-    opening = calculate_opening_stock(db, target_date)
-    stmt = select(func.coalesce(func.sum(_net_egg_change_case()), 0)).where(
-        EggEvent.business_date == target_date,
-        EggEvent.voided.is_(False),
-        EggEvent.exclude_from_stock.is_(False),
+
+def _expense_category_expr():
+    """Expense category, mapping legacy 'borrowed' rows by name."""
+    name = func.lower(Expense.name)
+    return case(
+        (Expense.category != "borrowed", Expense.category),
+        (name.like("%feed%"), "feed"),
+        (name.like("%crate%"), "crates"),
+        else_="other",
     )
-    day_net = int(db.scalar(stmt) or 0)
-    manual_delta = get_manual_egg_net_delta(
-        db,
-        start_date_inclusive=target_date,
-        end_date_inclusive=target_date,
+
+
+def expense_totals_by_category(db: Session, *conditions) -> Dict[str, Tuple[Decimal, Decimal]]:
+    """Returns {category: (paid, unpaid)} for non-voided expenses matching the conditions."""
+    rows = db.execute(
+        select(
+            _expense_category_expr().label("slug"),
+            func.sum(_expense_paid_amount_expr()).label("paid"),
+            func.sum(_expense_unpaid_amount_expr()).label("unpaid"),
+        )
+        .where(Expense.voided.is_(False), *conditions)
+        .group_by("slug")
     )
-    return opening + day_net + manual_delta
+    return {r.slug: (_dec(r.paid), _dec(r.unpaid)) for r in rows}
 
 
 def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
@@ -487,48 +276,14 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
     borrowed_amount = Decimal(str(event_row.borrowed_amount))
     total_sales_amount = revenue + borrowed_amount
 
-    # Category mapping conditions supporting legacy 'borrowed' with smart name detection
-    is_feed = or_(
-        Expense.category == "feed",
-        and_(Expense.category == "borrowed", func.lower(Expense.name).like("%feed%")),
-    )
-    is_crates = or_(
-        Expense.category == "crates",
-        and_(Expense.category == "borrowed", func.lower(Expense.name).like("%crate%")),
-    )
-    is_other = or_(
-        Expense.category == "other",
-        and_(
-            Expense.category == "borrowed",
-            not_(func.lower(Expense.name).like("%feed%")),
-            not_(func.lower(Expense.name).like("%crate%")),
-        ),
-    )
-
-    # Expenses aggregates for target_date:
-    # Feed and Crates include ALL purchases (paid + borrowed). Cash spent only deducts paid portion.
-    expenses_stmt = select(
-        func.coalesce(func.sum(case((is_feed, _expense_paid_amount_expr()), else_=0)), 0).label("feed_paid"),
-        func.coalesce(func.sum(case((is_feed, _expense_unpaid_amount_expr()), else_=0)), 0).label("feed_borrowed"),
-        func.coalesce(func.sum(case((is_crates, _expense_paid_amount_expr()), else_=0)), 0).label("crates_paid"),
-        func.coalesce(func.sum(case((is_crates, _expense_unpaid_amount_expr()), else_=0)), 0).label("crates_borrowed"),
-        func.coalesce(func.sum(case((is_other, _expense_paid_amount_expr()), else_=0)), 0).label("other_paid"),
-        func.coalesce(func.sum(case((is_other, _expense_unpaid_amount_expr()), else_=0)), 0).label("other_borrowed"),
-    ).where(
-        Expense.business_date == target_date,
-        Expense.voided.is_(False),
-    )
-    expense_row = db.execute(expenses_stmt).one()
-    feed_paid = Decimal(str(expense_row.feed_paid))
-    feed_borrowed = Decimal(str(expense_row.feed_borrowed))
+    by_category = expense_totals_by_category(db, Expense.business_date == target_date)
+    feed_paid, feed_borrowed = by_category.get("feed", (ZERO, ZERO))
+    crates_paid, crates_borrowed = by_category.get("crates", (ZERO, ZERO))
+    # "other" covers every category besides feed and crates, including the admin's own
+    other_paid = sum((p for slug, (p, _) in by_category.items() if slug not in ("feed", "crates")), ZERO)
+    other_borrowed = sum((u for slug, (_, u) in by_category.items() if slug not in ("feed", "crates")), ZERO)
     feed = feed_paid + feed_borrowed
-
-    crates_paid = Decimal(str(expense_row.crates_paid))
-    crates_borrowed = Decimal(str(expense_row.crates_borrowed))
     crates = crates_paid + crates_borrowed
-
-    other_paid = Decimal(str(expense_row.other_paid))
-    other_borrowed = Decimal(str(expense_row.other_borrowed))
     other = other_paid + other_borrowed
 
     total_expenses = feed + crates + other
@@ -669,6 +424,7 @@ def calculate_daily_book(db: Session, target_date: date) -> Dict[str, Any]:
         "borrowed_expenses_paid": borrowed_expenses_paid,
         "borrowed_expenses_unpaid": borrowed_expenses_unpaid,
         "unpaid_borrowed_expenses_all_time": unpaid_borrowed_expenses_all_time,
+        "expenses_by_category": {slug: paid + unpaid for slug, (paid, unpaid) in by_category.items()},
         "total_expenses": total_expenses,
         "net_margin": net_margin,
         "projected_net_margin": projected_net_margin,
@@ -701,7 +457,8 @@ def calculate_period_summary(
 ) -> Dict[str, Any]:
     """Computes aggregated book figures across a date range [start_date, end_date],
     including present money vs projected money when borrowed sales are paid."""
-    opening_eggs = calculate_opening_stock(db, start_date)
+    stock = StockLedger(db, end_date)
+    opening_eggs = stock.day(start_date)[0]
     beginning_money = get_beginning_money(db)
 
     events_stmt = select(
@@ -769,47 +526,16 @@ def calculate_period_summary(
     borrowed_paid_amount = Decimal(str(ev_row.borrowed_paid_amount))
     total_sales_amount = cash_revenue + borrowed_unpaid_amount
 
-    # Category mapping conditions supporting legacy 'borrowed' with smart name detection
-    is_feed = or_(
-        Expense.category == "feed",
-        and_(Expense.category == "borrowed", func.lower(Expense.name).like("%feed%")),
+    by_category = expense_totals_by_category(
+        db, Expense.business_date >= start_date, Expense.business_date <= end_date
     )
-    is_crates = or_(
-        Expense.category == "crates",
-        and_(Expense.category == "borrowed", func.lower(Expense.name).like("%crate%")),
-    )
-    is_other = or_(
-        Expense.category == "other",
-        and_(
-            Expense.category == "borrowed",
-            not_(func.lower(Expense.name).like("%feed%")),
-            not_(func.lower(Expense.name).like("%crate%")),
-        ),
-    )
-
-    expenses_stmt = select(
-        func.coalesce(func.sum(case((is_feed, _expense_paid_amount_expr()), else_=0)), 0).label("feed_paid"),
-        func.coalesce(func.sum(case((is_feed, _expense_unpaid_amount_expr()), else_=0)), 0).label("feed_borrowed"),
-        func.coalesce(func.sum(case((is_crates, _expense_paid_amount_expr()), else_=0)), 0).label("crates_paid"),
-        func.coalesce(func.sum(case((is_crates, _expense_unpaid_amount_expr()), else_=0)), 0).label("crates_borrowed"),
-        func.coalesce(func.sum(case((is_other, _expense_paid_amount_expr()), else_=0)), 0).label("other_paid"),
-        func.coalesce(func.sum(case((is_other, _expense_unpaid_amount_expr()), else_=0)), 0).label("other_borrowed"),
-    ).where(
-        Expense.business_date >= start_date,
-        Expense.business_date <= end_date,
-        Expense.voided.is_(False),
-    )
-    exp_row = db.execute(expenses_stmt).one()
-    feed_paid = Decimal(str(exp_row.feed_paid))
-    feed_borrowed = Decimal(str(exp_row.feed_borrowed))
+    feed_paid, feed_borrowed = by_category.get("feed", (ZERO, ZERO))
+    crates_paid, crates_borrowed = by_category.get("crates", (ZERO, ZERO))
+    # "other" covers every category besides feed and crates, including the admin's own
+    other_paid = sum((p for slug, (p, _) in by_category.items() if slug not in ("feed", "crates")), ZERO)
+    other_borrowed = sum((u for slug, (_, u) in by_category.items() if slug not in ("feed", "crates")), ZERO)
     feed_expenses = feed_paid + feed_borrowed
-
-    crates_paid = Decimal(str(exp_row.crates_paid))
-    crates_borrowed = Decimal(str(exp_row.crates_borrowed))
     crates_expenses = crates_paid + crates_borrowed
-
-    other_paid = Decimal(str(exp_row.other_paid))
-    other_borrowed = Decimal(str(exp_row.other_borrowed))
     other_expenses = other_paid + other_borrowed
 
     total_expenses = feed_expenses + crates_expenses + other_expenses
@@ -843,15 +569,19 @@ def calculate_period_summary(
     # Apply reconciliation & manual overrides within the period [start_date, end_date].
     # Physical count differences are shown separately as stock_adjustment_eggs so
     # Opening + Added - Sold (+/- adjustment) = Remaining.
-    revenue_adj, expense_adj, _sold_adj = get_reconciliation_adjustments(db, start_date, end_date)
-    received_adj, sold_adj = get_manual_egg_adjustments(db, start_date, end_date)
+    money_overrides = money_overrides_by_day(db, start_date, end_date).values()
+    revenue_adj = sum((r for r, _ in money_overrides), ZERO)
+    expense_adj = sum((e for _, e in money_overrides), ZERO)
+    egg_overrides = egg_overrides_by_day(db, start_date, end_date).values()
+    received_adj = sum(r for r, _ in egg_overrides)
+    sold_adj = sum(x for _, x in egg_overrides)
     gotten_eggs = gotten_eggs + received_adj
     sold_eggs = sold_eggs + sold_adj
     cash_revenue = cash_revenue + revenue_adj
     total_expenses = total_expenses + expense_adj
     cash_spent = cash_spent + expense_adj
 
-    closing_eggs = calculate_closing_stock(db, end_date)
+    closing_eggs = stock.day(end_date)[1]
     stock_adjustment_eggs = closing_eggs - (opening_eggs + gotten_eggs - sold_eggs)
 
     # Fetch borrowed sales made within the selected period
@@ -915,7 +645,8 @@ def calculate_period_summary(
 
     # Money on hand at the end of the selected period
     # (beginning_money + paid sales - expenses for all dates up to end_date)
-    money_left_present = beginning_money + calculate_all_time_net_cash_flow(db, up_to_date=end_date)
+    cash = CashBalances(db)
+    money_left_present = cash.total(end_date)
     money_left_with_borrowed = money_left_present + borrowed_unpaid_amount
 
     # Load payments map for borrowed events and expenses
@@ -1164,6 +895,7 @@ def calculate_period_summary(
                 "borrowed_paid": Decimal("0.00"),
                 "borrowed_unpaid": Decimal("0.00"),
                 "count": 0,
+                "by_category": {},
                 "users": set(),
             }
         cat = r.Expense.category
@@ -1179,6 +911,8 @@ def calculate_period_summary(
         amt = Decimal(str(r.Expense.amount))
         paid_part = _expense_paid_val(r.Expense)
         unpaid_part = _expense_unpaid_val(r.Expense)
+        by_cat = daily_exps[bd]["by_category"]
+        by_cat[cat] = by_cat.get(cat, ZERO) + amt
         if cat == "feed":
             daily_exps[bd]["feed"] += amt
             daily_exps[bd]["feed_paid"] += paid_part
@@ -1264,15 +998,9 @@ def calculate_period_summary(
     daily_financial_items = []
     daily_egg_stock_items = []
     if dates_list:
-        first_date = dates_list[0]
-        running_cash = beginning_money + calculate_all_time_net_cash_flow(db, up_to_date=first_date - timedelta(days=1))
-        prev_date = first_date - timedelta(days=1)
-
         for cur_date in dates_list:
-            if (cur_date - prev_date).days > 1:
-                running_cash = beginning_money + calculate_all_time_net_cash_flow(db, up_to_date=cur_date - timedelta(days=1))
-
-            opening_cash = running_cash
+            opening_cash = cash.total(cur_date - timedelta(days=1))
+            closing_cash = cash.total(cur_date)
 
             s_info = daily_sales.get(cur_date, {"cash": Decimal("0.00"), "borrowed": Decimal("0.00"), "count": 0, "users": set()})
             e_info = daily_exps.get(
@@ -1291,6 +1019,7 @@ def calculate_period_summary(
                     "borrowed_paid": Decimal("0.00"),
                     "borrowed_unpaid": Decimal("0.00"),
                     "count": 0,
+                    "by_category": {},
                     "users": set(),
                 },
             )
@@ -1320,10 +1049,7 @@ def calculate_period_summary(
                 else (day_feed + day_crates + day_other)
             )
 
-            day_net_flow = day_cash_rev - day_cash_spent
-            closing_cash = opening_cash + day_net_flow
-            running_cash = closing_cash
-            prev_date = cur_date
+            day_net_flow = closing_cash - opening_cash
 
             logged_users = sorted(list(s_info["users"] | e_info["users"]))
             day_name = cur_date.strftime("%A")
@@ -1350,6 +1076,7 @@ def calculate_period_summary(
                 "total_expenses": day_total_exp,
                 "net_cash_flow": day_net_flow,
                 "closing_money": closing_cash,
+                "expenses_by_category": e_info["by_category"],
                 "logged_by": logged_users,
                 "sales_count": s_info["count"],
                 "expenses_count": e_info["count"],
@@ -1368,8 +1095,7 @@ def calculate_period_summary(
                 else (int(day_egg_row.sold) if day_egg_row else 0)
             )
             day_cracked = int(day_egg_row.cracked) if day_egg_row else 0
-            day_opening_eggs = calculate_opening_stock(db, cur_date)
-            day_closing_eggs = calculate_closing_stock(db, cur_date)
+            day_opening_eggs, day_closing_eggs = stock.day(cur_date)
             day_adjustment = day_closing_eggs - (day_opening_eggs + day_received - day_sold)
             is_locked = bool(closing_rec and closing_rec.locked)
 
@@ -1383,6 +1109,13 @@ def calculate_period_summary(
                 "adjustment_eggs": day_adjustment,
                 "closing_eggs": day_closing_eggs,
                 "locked": is_locked,
+                "reconciled": closing_rec is not None
+                and (
+                    (is_locked and (closing_rec.counted_eggs is not None or closing_rec.actual_revenue is not None))
+                    or closing_rec.actual_received_eggs is not None
+                    or closing_rec.actual_sold_eggs is not None
+                    or closing_rec.actual_expenses is not None
+                ),
             })
 
     return {
@@ -1416,6 +1149,7 @@ def calculate_period_summary(
         "borrowed_expenses_paid": borrowed_expenses_paid,
         "borrowed_expenses_unpaid": borrowed_expenses_unpaid,
         "unpaid_borrowed_expenses_all_time": unpaid_borrowed_expenses_all_time,
+        "expenses_by_category": {slug: paid + unpaid for slug, (paid, unpaid) in by_category.items()},
         "total_expenses": total_expenses,
         "money_left_present": money_left_present,
         "money_left_with_borrowed": money_left_with_borrowed,
@@ -1439,12 +1173,9 @@ def assert_stock_non_negative(
     if proposed_egg_delta >= 0:
         return
 
-    # Check closing stock of target_date
-    book = calculate_daily_book(db, target_date)
-    projected_closing = book["closing"] + proposed_egg_delta
-    if projected_closing < 0:
+    available = calculate_closing_stock(db, target_date)
+    if available + proposed_egg_delta < 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"detail": f"Stock cannot be negative (current available: {book['closing']} eggs)", "code": "STOCK_NEGATIVE"},
+            detail={"detail": f"Stock cannot be negative (current available: {available} eggs)", "code": "STOCK_NEGATIVE"},
         )
-

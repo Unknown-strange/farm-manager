@@ -2,9 +2,11 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+PaymentMethod = Literal["physical", "ecash"]
 
 # --- Auth Schemas ---
 
@@ -44,8 +46,8 @@ class EventCreate(BaseModel):
     price_per_egg: Optional[Decimal] = Field(None, ge=0)
     amount: Optional[Decimal] = Field(None, ge=0)
     is_borrowed: bool = False
+    payment_method: PaymentMethod = "physical"
     exclude_from_stock: bool = False
-    deduct_from_present_money: bool = False
     business_date: Optional[date] = None
     note: Optional[str] = None
 
@@ -94,6 +96,7 @@ class EventUpdate(BaseModel):
     price_per_egg: Optional[Decimal] = Field(None, ge=0)
     amount: Optional[Decimal] = Field(None, ge=0)
     is_borrowed: Optional[bool] = None
+    payment_method: Optional[PaymentMethod] = None
     note: Optional[str] = None
 
     @model_validator(mode="after")
@@ -109,8 +112,8 @@ class PaymentRequest(BaseModel):
     amount: Optional[Decimal] = Field(None, gt=0)
     set_paid_amount: Optional[Decimal] = Field(None, ge=0)
     payment_date: Optional[date] = None
+    payment_method: PaymentMethod = "physical"
     note: Optional[str] = None
-    reapply_to_money: bool = False
 
 
 class DebtPaymentResponse(BaseModel):
@@ -118,6 +121,7 @@ class DebtPaymentResponse(BaseModel):
     event_id: Optional[int] = None
     expense_id: Optional[int] = None
     amount: Decimal
+    payment_method: str = "physical"
     payment_date: date
     note: Optional[str] = None
     created_by: Optional[int] = None
@@ -136,6 +140,7 @@ class EventResponse(BaseModel):
     amount: Optional[Decimal] = None
     is_borrowed: bool = False
     paid: bool = True
+    payment_method: str = "physical"
     amount_paid: Optional[Decimal] = None
     amount_remaining: Optional[Decimal] = None
     payment_status: Optional[str] = None
@@ -178,11 +183,13 @@ class EventResponse(BaseModel):
 # --- Expense Schemas ---
 
 class ExpenseCreate(BaseModel):
-    category: str = Field(..., pattern="^(feed|crates|other|borrowed)$")
+    category: str = Field(..., min_length=1)
     name: Optional[str] = None
     quantity: Optional[str] = None
     amount: Decimal = Field(..., ge=0)
     is_borrowed: bool = False
+    payment_method: PaymentMethod = "physical"
+    feed_kg: Optional[Decimal] = Field(None, gt=0, decimal_places=2)
     business_date: Optional[date] = None
 
     @model_validator(mode="after")
@@ -197,8 +204,10 @@ class ExpenseCreate(BaseModel):
             else:
                 self.category = "other"
 
-        if self.category == "other" and not (self.name and self.name.strip()):
-            raise ValueError(f"Name is required when expense category is '{self.category}'")
+        if self.category not in ("feed", "crates") and not (self.name and self.name.strip()):
+            raise ValueError("Say what the money was used for")
+        if self.feed_kg is not None and self.category != "feed":
+            raise ValueError("Feed quantity only applies to feed expenses")
         if self.category == "feed" and not (self.name and self.name.strip()):
             self.name = "Feed"
         if self.category == "crates" and not (self.name and self.name.strip()):
@@ -213,11 +222,13 @@ class ExpenseCreateResponse(BaseModel):
 
 
 class ExpenseUpdate(BaseModel):
-    category: Optional[str] = Field(None, pattern="^(feed|crates|other|borrowed)$")
+    category: Optional[str] = Field(None, min_length=1)
     name: Optional[str] = None
     quantity: Optional[str] = None
     amount: Optional[Decimal] = Field(None, ge=0)
     is_borrowed: Optional[bool] = None
+    payment_method: Optional[PaymentMethod] = None
+    feed_kg: Optional[Decimal] = Field(None, gt=0, decimal_places=2)
 
 
 class ExpenseResponse(BaseModel):
@@ -228,6 +239,8 @@ class ExpenseResponse(BaseModel):
     amount: Decimal
     is_borrowed: bool = False
     paid: bool = True
+    payment_method: str = "physical"
+    feed_kg: Optional[Decimal] = None
     amount_paid: Optional[Decimal] = None
     amount_remaining: Optional[Decimal] = None
     payment_status: Optional[str] = None
@@ -263,10 +276,136 @@ class ExpenseResponse(BaseModel):
         return self
 
 
+class ExpensePage(BaseModel):
+    items: List[ExpenseResponse]
+    count: int
+    total: Decimal
+    paid: Decimal
+    unpaid: Decimal
+    by_category: Dict[str, Decimal]
+
+
+class ExpenseCategoryResponse(BaseModel):
+    slug: str
+    name: str
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExpenseCategoryCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+
+
+class ExpenseCategoryUpdate(BaseModel):
+    is_active: bool
+
+
+class DebtsResponse(BaseModel):
+    debtors: List[EventResponse]
+    creditors: List[ExpenseResponse]
+    debtors_owed: Decimal
+    creditors_owed: Decimal
+
+
+# --- Cash Book Schemas ---
+
+class CashMovementCreate(BaseModel):
+    kind: Literal["owner_in", "owner_out", "other_income", "transfer"]
+    method: PaymentMethod  # where the money goes in or comes out; for a transfer, where it leaves
+    amount: Decimal = Field(..., gt=0, decimal_places=2)
+    note: Optional[str] = None
+    business_date: Optional[date] = None
+
+
+class CashCountRequest(BaseModel):
+    physical: Decimal = Field(..., decimal_places=2)
+    ecash: Decimal = Field(..., decimal_places=2)
+
+
+class CashBalanceResponse(BaseModel):
+    physical: Decimal
+    ecash: Decimal
+    total: Decimal
+
+
+class CashBookLine(BaseModel):
+    date: date
+    kind: str
+    ref_id: Optional[int] = None
+    details: Optional[str] = None
+    method: str
+    amount: Decimal
+    balance: Decimal
+    user_name: Optional[str] = None
+
+
+class CashBookResponse(BaseModel):
+    balances: CashBalanceResponse  # as things stand now, whatever the filter
+    opening: Decimal
+    money_in: Decimal
+    money_out: Decimal
+    closing: Decimal
+    lines: List[CashBookLine]
+    count: int
+
+
+# --- Feed Schemas ---
+
+class FeedUsageCreate(BaseModel):
+    kg: Decimal = Field(..., gt=0, decimal_places=2)
+    note: Optional[str] = None
+    business_date: Optional[date] = None
+
+
+class FeedStatusResponse(BaseModel):
+    kg_per_bag: int
+    stock_kg: Decimal
+    given_today_kg: Decimal
+
+
+# --- Records Schemas ---
+
+class RecordItem(BaseModel):
+    kind: str
+    id: int
+    business_date: date
+    created_at: datetime
+    details: Optional[str] = None
+    eggs: Optional[int] = None
+    kg: Optional[Decimal] = None
+    amount: Optional[Decimal] = None
+    category: Optional[str] = None
+    payment_method: Optional[str] = None
+    is_borrowed: bool = False
+    paid: bool = True
+    user_id: int
+    user_name: str
+
+
+class RecordPage(BaseModel):
+    items: List[RecordItem]
+    count: int
+
+
+class RecordTotals(BaseModel):
+    sales_count: int
+    sales_paid: Decimal
+    sales_unpaid: Decimal
+    eggs_sold: int
+    eggs_added: int
+    eggs_cracked: int
+    expenses_paid: Decimal
+    expenses_unpaid: Decimal
+    feed_given_kg: Decimal
+
+
 # --- Daily Closings Schemas ---
 
 class CloseDayRequest(BaseModel):
     counted_eggs: int = Field(..., ge=0)
+    counted_physical: Optional[Decimal] = Field(None, decimal_places=2)
+    counted_ecash: Optional[Decimal] = Field(None, decimal_places=2)
     opening_override: Optional[int] = None
     actual_received_eggs: Optional[int] = Field(None, ge=0)
     actual_revenue: Optional[Decimal] = None
@@ -280,12 +419,21 @@ class ManualDayAdjustmentsRequest(BaseModel):
     actual_expenses: Optional[Decimal] = Field(None, ge=0)
 
 
+class ClosingDays(BaseModel):
+    reconciled: List[date]  # every closed day
+    due: List[date]  # days the reminder asks this person to reconcile
+
+
 class ClosingResponse(BaseModel):
     business_date: date
     opening_override: Optional[int] = None
     closing_eggs: Optional[int] = None
     counted_eggs: Optional[int] = None
     difference_eggs: Optional[int] = None
+    counted_physical: Optional[Decimal] = None
+    counted_ecash: Optional[Decimal] = None
+    expected_physical: Decimal
+    expected_ecash: Decimal
     actual_received_eggs: Optional[int] = None
     actual_revenue: Optional[Decimal] = None
     actual_expenses: Optional[Decimal] = None
@@ -337,6 +485,7 @@ class DailyBookResponse(BaseModel):
     borrowed_expenses_unpaid: Decimal = Decimal("0.00")
     unpaid_borrowed_expenses_all_time: Decimal = Decimal("0.00")
     total_expenses: Decimal
+    expenses_by_category: Dict[str, Decimal] = Field(default_factory=dict)
     net_margin: Decimal
     projected_net_margin: Decimal = Decimal("0.00")
     locked: bool
@@ -477,6 +626,7 @@ class PeriodSummaryResponse(BaseModel):
     borrowed_expenses_unpaid: Decimal = Decimal("0.00")
     unpaid_borrowed_expenses_all_time: Decimal = Decimal("0.00")
     total_expenses: Decimal
+    expenses_by_category: Dict[str, Decimal] = Field(default_factory=dict)
     money_left_present: Decimal
     money_left_with_borrowed: Decimal
     borrowed_sales: List[EventResponse]
@@ -553,6 +703,7 @@ class UserResponse(BaseModel):
                     "expenses:create",
                     "expenses:undo_own",
                     "summary:read_own",
+                    "feed:give",
                 ]
             if isinstance(data, dict):
                 data["permissions"] = perms
@@ -579,7 +730,8 @@ class SettingsResponse(BaseModel):
     eggs_per_crate: int
     currency: str
     beginning_eggs: int = 0
-    beginning_money: Decimal = Decimal("0.00")
+    beginning_money: Optional[Decimal] = None  # only for people who may see farm money
+    beginning_feed_kg: Optional[Decimal] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -593,6 +745,7 @@ class SettingsUpdate(BaseModel):
     target_opening_date: Optional[date] = None
     beginning_money: Optional[Decimal] = None
     target_present_money: Optional[Decimal] = None
+    target_present_feed_kg: Optional[Decimal] = Field(None, ge=0, decimal_places=2)
 
 
 # --- Reports Schemas ---
@@ -608,6 +761,7 @@ class ReportRow(BaseModel):
     borrowed_amount: Decimal = Decimal("0.00")
     feed: Decimal
     other: Decimal
+    expenses_by_category: Dict[str, Decimal] = Field(default_factory=dict)
     total_expenses: Decimal
     net_margin: Decimal
     projected_net_margin: Decimal = Decimal("0.00")

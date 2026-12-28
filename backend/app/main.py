@@ -16,9 +16,13 @@ from app.config import settings
 from app.database import engine, get_db
 from app.routers import (
     auth,
+    cashbook,
     closings,
+    debts,
     events,
     expenses,
+    feed,
+    records,
     reports,
     summary,
     users,
@@ -30,8 +34,8 @@ from app.routers import (
 logger = logging.getLogger("app.main")
 
 
-def _ensure_borrowed_columns() -> None:
-    """Safely adds borrowed-sale columns to egg_events and soft-delete columns to users if upgrading an existing database."""
+def _upgrade_existing_tables() -> None:
+    """Adds any columns missing from a database created by an earlier version. Safe to run repeatedly."""
     try:
         insp = inspect(engine)
         table_names = insp.get_table_names()
@@ -50,6 +54,8 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN exclude_from_stock BOOLEAN NOT NULL DEFAULT FALSE"))
                 if "amount_paid" not in cols:
                     conn.execute(text("ALTER TABLE egg_events ADD COLUMN amount_paid NUMERIC(12, 2) NULL"))
+                if "payment_method" not in cols:
+                    conn.execute(text("ALTER TABLE egg_events ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'physical'"))
             try:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE egg_events DROP CONSTRAINT IF EXISTS check_event_eggs_positive"))
@@ -79,9 +85,14 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE settings ADD COLUMN beginning_eggs INTEGER NOT NULL DEFAULT 0"))
                 if "beginning_money" not in s_cols:
                     conn.execute(text("ALTER TABLE settings ADD COLUMN beginning_money NUMERIC(12, 2) NOT NULL DEFAULT 0.00"))
+                if "beginning_feed_kg" not in s_cols:
+                    conn.execute(text("ALTER TABLE settings ADD COLUMN beginning_feed_kg NUMERIC(12, 2) NOT NULL DEFAULT 0"))
         if "daily_closings" in table_names:
             dc_cols = {c["name"] for c in insp.get_columns("daily_closings")}
             with engine.begin() as conn:
+                for column in ("counted_physical", "counted_ecash"):
+                    if column not in dc_cols:
+                        conn.execute(text(f"ALTER TABLE daily_closings ADD COLUMN {column} NUMERIC(12, 2)"))
                 if "actual_received_eggs" not in dc_cols:
                     conn.execute(text("ALTER TABLE daily_closings ADD COLUMN actual_received_eggs INTEGER"))
                 if "actual_revenue" not in dc_cols:
@@ -94,6 +105,8 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE daily_closings ADD COLUMN has_manual_adjustments BOOLEAN NOT NULL DEFAULT FALSE"))
         if "expenses" in table_names:
             e_cols = {c["name"] for c in insp.get_columns("expenses")}
+            # Read before the transaction: `insp` uses its own connection, which an ALTER would block
+            e_checks = {c["name"] for c in insp.get_check_constraints("expenses")}
             with engine.begin() as conn:
                 if "is_borrowed" not in e_cols:
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN is_borrowed BOOLEAN NOT NULL DEFAULT FALSE"))
@@ -105,19 +118,20 @@ def _ensure_borrowed_columns() -> None:
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN paid_at TIMESTAMP WITH TIME ZONE"))
                 if "amount_paid" not in e_cols:
                     conn.execute(text("ALTER TABLE expenses ADD COLUMN amount_paid NUMERIC(12, 2) NULL"))
-            try:
+                if "payment_method" not in e_cols:
+                    conn.execute(text("ALTER TABLE expenses ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'physical'"))
+                if "feed_kg" not in e_cols:
+                    conn.execute(text("ALTER TABLE expenses ADD COLUMN feed_kg NUMERIC(12, 2)"))
+                # Categories are rows in expense_categories now, so the fixed list must go
+                if "check_expense_category" in e_checks:
+                    conn.execute(text("ALTER TABLE expenses DROP CONSTRAINT check_expense_category"))
+        if "debt_payments" in table_names:
+            p_cols = {c["name"] for c in insp.get_columns("debt_payments")}
+            if "payment_method" not in p_cols:
                 with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE expenses DROP CONSTRAINT IF EXISTS check_expense_category"))
-                    conn.execute(
-                        text(
-                            "ALTER TABLE expenses ADD CONSTRAINT check_expense_category "
-                            "CHECK (category IN ('feed', 'crates', 'other', 'borrowed'))"
-                        )
-                    )
-            except Exception as exc:
-                logger.debug("Constraint update skipped: %s", exc)
+                    conn.execute(text("ALTER TABLE debt_payments ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'physical'"))
     except Exception as exc:
-        logger.debug("Auto migration skipped: %s", exc)
+        logger.error("Database upgrade failed: %s", exc)
 
 
 def _auto_initialize_database() -> None:
@@ -130,7 +144,7 @@ def _auto_initialize_database() -> None:
         from app.security import hash_password
 
         Base.metadata.create_all(bind=engine)
-        _ensure_borrowed_columns()
+        _upgrade_existing_tables()
 
         with SessionLocal() as db:
             try:
@@ -188,6 +202,7 @@ def _auto_initialize_database() -> None:
 async def lifespan(app: FastAPI):
     # Startup validation: fail fast if permission string has any typo
     settings.validate_permissions()
+    settings.validate_secret_key()
     _auto_initialize_database()
     yield
 
@@ -259,6 +274,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(auth.router)
 app.include_router(events.router)
 app.include_router(expenses.router)
+app.include_router(expenses.categories_router)
+app.include_router(debts.router)
+app.include_router(cashbook.router)
+app.include_router(feed.router)
+app.include_router(records.router)
 app.include_router(summary.router)
 app.include_router(closings.router)
 app.include_router(users.router)

@@ -59,10 +59,24 @@ def decode_access_token(token: str) -> dict:
         )
 
 
+def business_now() -> datetime:
+    """The time now in the configured business timezone (Africa/Accra)."""
+    return datetime.now(ZoneInfo(settings.TIMEZONE))
+
+
 def get_business_date() -> date:
     """Returns today's date in the configured business timezone (Africa/Accra)."""
-    tz = ZoneInfo(settings.TIMEZONE)
-    return datetime.now(tz).date()
+    return business_now().date()
+
+
+def entry_date(user: User, requested: Optional[date]) -> date:
+    """The day a new entry belongs to. Only an admin can choose it; for everybody else it is always today."""
+    today = get_business_date()
+    if user.role != "admin" or requested is None:
+        return today
+    if requested > today:
+        raise HTTPException(status_code=400, detail="Date cannot be in the future")
+    return requested
 
 
 def get_current_user(

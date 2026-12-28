@@ -1,19 +1,9 @@
 import { type ReactNode, createContext, useContext, useState, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import {
-  Home,
-  ShoppingCart,
-  Package,
-  EggOff,
-  ClipboardList,
-  LayoutDashboard,
-  List,
-  DollarSign,
-  History,
-  Moon,
-} from 'lucide-react'
 import { Sidebar } from './Sidebar'
+import { ADMIN_NAV_ITEMS, staffNavItems } from './navItems'
 import { useAuth } from '@/auth/AuthContext'
+import { useCan } from '@/auth/useCan'
 
 interface MobileMenuContextValue {
   mobileOpen: boolean
@@ -39,6 +29,7 @@ export function AppShell({ children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
   const { user } = useAuth()
+  const { can } = useCan()
   const isAdmin = user?.role === 'admin'
 
   // Close mobile drawer automatically on route change
@@ -46,21 +37,11 @@ export function AppShell({ children }: AppShellProps) {
     setMobileOpen(false)
   }, [location.pathname, location.search])
 
-  const bottomNavItems = isAdmin
-    ? [
-        { label: 'Dashboard', to: '/dashboard', icon: <LayoutDashboard size={19} /> },
-        { label: 'Entries', to: '/entries', icon: <List size={19} /> },
-        { label: 'Expenses', to: '/expenses', icon: <DollarSign size={19} /> },
-        { label: 'Summary', to: '/end-of-day', icon: <Moon size={19} /> },
-        { label: 'History', to: '/history', icon: <History size={19} /> },
-      ]
-    : [
-        { label: 'Home', to: '/home', icon: <Home size={19} /> },
-        { label: 'Sale', to: '/sale', icon: <ShoppingCart size={19} /> },
-        { label: 'Received', to: '/received', icon: <Package size={19} /> },
-        { label: 'Cracked', to: '/cracked', icon: <EggOff size={19} /> },
-        { label: 'My Entries', to: '/my-entries', icon: <ClipboardList size={19} /> },
-      ]
+  // What fits; the menu button has the rest. For staff that is Home and all five daily jobs
+  const bottomNavItems = (isAdmin ? ADMIN_NAV_ITEMS.filter((i) => can(i.permission)) : staffNavItems(can)).slice(
+    0,
+    isAdmin ? 5 : 6,
+  )
 
   return (
     <MobileMenuContext.Provider
@@ -70,7 +51,7 @@ export function AppShell({ children }: AppShellProps) {
         toggleMobileMenu: () => setMobileOpen((prev) => !prev),
       }}
     >
-      <div className="flex h-screen bg-canvas overflow-hidden">
+      <div className="flex h-dvh bg-canvas overflow-hidden">
         <Sidebar />
 
         {/* Main workspace — full width on mobile/tablet, offset by sidebar on desktop */}
@@ -87,8 +68,9 @@ export function AppShell({ children }: AppShellProps) {
             <NavLink
               key={item.to}
               to={item.to}
+              end={!isAdmin}
               className={({ isActive }) =>
-                `flex flex-col items-center justify-center flex-1 h-full py-1 px-1 text-[11px] font-semibold transition-colors ${
+                `flex flex-col items-center justify-center flex-1 h-full py-1 text-[9px] min-[360px]:text-[10px] font-semibold transition-colors ${
                   isActive ? 'text-brand' : 'text-muted hover:text-ink'
                 }`
               }
@@ -102,7 +84,7 @@ export function AppShell({ children }: AppShellProps) {
                   >
                     {item.icon}
                   </span>
-                  <span className="truncate max-w-[68px] mt-0.5">{item.label}</span>
+                  <span className="mt-0.5 text-center leading-tight">{item.label}</span>
                 </>
               )}
             </NavLink>

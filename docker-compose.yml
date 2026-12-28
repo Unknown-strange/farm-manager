@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: eggbook
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5435:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,6 +16,38 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  backend:
+    build: ./backend
+    container_name: eggbook_backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://user:pass@db:5432/eggbook
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: eggbook_frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  healthcheck:
+    image: alpine:3
+    container_name: eggbook_healthcheck
+    restart: unless-stopped
+    volumes:
+      - ./healthcheck/check.sh:/check.sh:ro
+    # Output goes to the container's log
+    command: sh -c "echo '*/4 * * * * sh /check.sh > /proc/1/fd/1 2>&1' | crontab - && exec crond -f"
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:

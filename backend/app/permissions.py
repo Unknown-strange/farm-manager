@@ -13,6 +13,8 @@ EXPENSES_UNDO_OWN = "expenses:undo_own"
 EXPENSES_READ = "expenses:read"
 EXPENSES_EDIT = "expenses:edit"
 
+FEED_GIVE = "feed:give"
+
 SUMMARY_READ_OWN = "summary:read_own"
 SUMMARY_READ_ALL = "summary:read_all"
 
@@ -33,6 +35,7 @@ ALL_PERMISSIONS = {
     EXPENSES_UNDO_OWN,
     EXPENSES_READ,
     EXPENSES_EDIT,
+    FEED_GIVE,
     SUMMARY_READ_OWN,
     SUMMARY_READ_ALL,
     REPORTS_READ,

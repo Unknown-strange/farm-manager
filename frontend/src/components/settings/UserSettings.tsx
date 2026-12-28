@@ -17,7 +17,6 @@ import {
   CheckSquare,
   Square,
 } from 'lucide-react'
-import { TopBar } from '@/components/layout/TopBar'
 import { DataTable } from '@/components/DataTable'
 import { Modal } from '@/components/Modal'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -26,31 +25,31 @@ import { useAuth } from '@/auth/AuthContext'
 import { usersApi, type User } from '@/api/users'
 import { formatDate } from '@/lib/dates'
 
-export interface PermissionOption {
+interface PermissionOption {
   key: string
   label: string
   description: string
   category: 'operations' | 'expenses' | 'reports'
 }
 
-export const STAFF_PERMISSIONS_CATALOG: PermissionOption[] = [
+const STAFF_PERMISSIONS_CATALOG: PermissionOption[] = [
   // Operations
   {
     key: 'events:create',
-    label: 'Record Entries (Sales, Harvest, Breakages)',
-    description: 'Allows recording egg sales, fresh harvest intake, and cracked eggs.',
+    label: 'Record sales, eggs added and cracked eggs',
+    description: 'Allows Record Sale, Add Eggs and Cracked Eggs.',
     category: 'operations',
   },
   {
     key: 'events:read_own',
-    label: 'View Own Entries',
-    description: 'Allows viewing their personal sales and egg records in My Entries.',
+    label: 'See own records',
+    description: 'Allows viewing their personal sales and egg records on their Home page.',
     category: 'operations',
   },
   {
     key: 'events:read_all',
-    label: 'View All Farm Entries',
-    description: 'Allows viewing entries recorded by all farm workers in Entries.',
+    label: 'See everybody\'s records',
+    description: 'Allows viewing entries recorded by all farm workers in Records.',
     category: 'operations',
   },
   {
@@ -63,6 +62,12 @@ export const STAFF_PERMISSIONS_CATALOG: PermissionOption[] = [
     key: 'events:void_own',
     label: 'Void Own Entries',
     description: 'Allows canceling erroneous entries they recorded.',
+    category: 'operations',
+  },
+  {
+    key: 'feed:give',
+    label: 'Give Feed',
+    description: 'Allows recording feed given and seeing the feed left. Does not show what feed cost.',
     category: 'operations',
   },
 
@@ -95,19 +100,20 @@ export const STAFF_PERMISSIONS_CATALOG: PermissionOption[] = [
   },
   {
     key: 'summary:read_all',
-    label: 'View Farm Financial Totals (Dashboard & Summary)',
+    label: 'View Farm Financial Totals (Today & Egg Stock)',
     description: 'Allows seeing total farm revenue, expense totals, and daily closing book.',
     category: 'reports',
   },
   {
     key: 'reports:read',
-    label: 'View History & Daily Ledger',
-    description: 'Allows viewing past daily book history and exporting CSV reports.',
+    label: 'See totals for each day',
+    description: 'Allows seeing the totals for each day in Records and exporting CSV reports.',
     category: 'reports',
   },
 ]
 
-export const PRESET_FULL_STAFF = [
+const PRESET_FULL_STAFF = [
+  'feed:give',
   'events:create',
   'events:read_own',
   'events:edit_own',
@@ -117,7 +123,7 @@ export const PRESET_FULL_STAFF = [
   'summary:read_own',
 ]
 
-export const PRESET_VIEW_ONLY = [
+const PRESET_VIEW_ONLY = [
   'events:read_all',
   'expenses:read',
   'summary:read_own',
@@ -125,7 +131,7 @@ export const PRESET_VIEW_ONLY = [
   'reports:read',
 ]
 
-export const PRESET_SALES_ONLY = [
+const PRESET_SALES_ONLY = [
   'events:create',
   'events:read_own',
   'events:edit_own',
@@ -293,7 +299,7 @@ function PermissionSelector({
   )
 }
 
-export function Users() {
+export function UserSettings() {
   const toast = useToast()
   const { user: currentUser } = useAuth()
   const [users, setUsers] = useState<User[]>([])
@@ -649,9 +655,7 @@ export function Users() {
 
   return (
     <>
-      <TopBar
-        title="User Accounts"
-        right={
+      <div className="space-y-5 sm:space-y-6">
           <button
             onClick={() => {
               reset({ role: 'staff' })
@@ -664,13 +668,8 @@ export function Users() {
             <UserPlus size={16} />
             <span>Add User</span>
           </button>
-        }
-      />
-
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8">
-        <div className="max-w-content mx-auto space-y-5 sm:space-y-6">
           {/* Quick stats strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="stat-grid sm:grid-cols-3">
             <div className="card p-4">
               <span className="stat-label">Total Accounts</span>
               <p className="text-display-md font-bold text-ink mt-1">{users.length}</p>
@@ -706,7 +705,6 @@ export function Users() {
             emptyMessage="No users found. Click '+ Add User' to invite staff."
             rowClassName={(u) => (!u.is_active || u.is_deleted ? 'opacity-60 bg-canvas/40' : '')}
           />
-        </div>
       </div>
 
       {/* MODAL 1: Add User */}

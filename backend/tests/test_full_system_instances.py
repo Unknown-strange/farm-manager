@@ -90,7 +90,7 @@ def test_expenses_undo_window_and_admin_lifecycle(client, staff_headers, admin_h
     # 3. Create another expense and backdate created_at by 10 minutes to simulate expired window
     res2 = client.post(
         "/expenses",
-        json={"category": "feed", "quantity": "4 bags", "amount": 800.00},
+        json={"category": "crates", "quantity": "4 bags", "amount": 800.00},
         headers=staff_headers,
     )
     assert res2.status_code == 201
@@ -295,7 +295,7 @@ def test_reports_and_csv_export_instance(client, admin_headers, staff_headers):
     # Record activity today
     client.post("/events", json={"type": "received", "eggs": 180}, headers=staff_headers)
     client.post("/events", json={"type": "sold", "eggs": 30, "amount": 50.00}, headers=staff_headers)
-    client.post("/expenses", json={"category": "feed", "amount": 20.00}, headers=staff_headers)
+    client.post("/expenses", json={"category": "crates", "amount": 20.00}, headers=staff_headers)
 
     # Staff cannot access reports
     assert client.get(f"/reports?from={start}&to={today}", headers=staff_headers).status_code == 403
@@ -319,14 +319,14 @@ def test_reports_and_csv_export_instance(client, admin_headers, staff_headers):
     assert csv_res.status_code == 200
     assert "text/csv" in csv_res.headers["content-type"]
     csv_text = csv_res.text
-    assert "Business Date,Opening Eggs,Gotten Eggs,Cracked Eggs,Sold Eggs" in csv_text
+    assert "Business Date,Opening Eggs,Eggs Added,Cracked Eggs,Sold Eggs" in csv_text
     assert str(today) in csv_text
 
 
 def test_audit_log_recorded_across_mutations(client, admin_headers, staff_headers, db_session):
     """Verifies that mutating operations append immutable records to audit_log."""
     client.post("/events", json={"type": "received", "eggs": 90}, headers=staff_headers)
-    client.post("/expenses", json={"category": "feed", "amount": 40.00}, headers=staff_headers)
+    client.post("/expenses", json={"category": "crates", "amount": 40.00}, headers=staff_headers)
     client.patch("/settings", json={"eggs_per_crate": 30}, headers=admin_headers)
 
     logs = db_session.scalars(select(AuditLog)).all()

@@ -6,6 +6,9 @@ function normalizeBackendUrl(raw: string): string {
   let normalized = raw.trim().replace(/\/+$/, '')
   if (!normalized) return ''
 
+  // A path such as "/api" means the same address as the page (the Docker setup)
+  if (normalized.startsWith('/')) return normalized
+
   // If protocol was omitted (e.g. "my-api.onrender.com"), prepend https://
   if (!/^https?:\/\//i.test(normalized)) {
     normalized = `https://${normalized}`
@@ -102,3 +105,23 @@ apiClient.interceptors.response.use(
     return Promise.reject(error)
   },
 )
+
+/** A readable message for a failed request. */
+export function errorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  const response = (error as { response?: { data?: { detail?: unknown; code?: string } } })?.response
+  if (!response) return 'Could not reach the server. Check your internet and try again.'
+  const { detail, code } = response.data ?? {}
+  if (code === 'VALIDATION_ERROR') return 'Please check what you typed and try again.'
+  return typeof detail === 'string' ? detail : fallback
+}
+
+/** Downloads a CSV file from the API. */
+export async function downloadCsv(url: string, params: object, filename: string): Promise<void> {
+  const { data } = await apiClient.get<Blob>(url, { params, responseType: 'blob' })
+  const href = URL.createObjectURL(data)
+  const link = document.createElement('a')
+  link.href = href
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(href)
+}

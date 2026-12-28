@@ -57,7 +57,7 @@ export function UnifiedCard({
   const styles = VARIANT_STYLES[variant] ?? VARIANT_STYLES.neutral
 
   return (
-    <div className={`card p-5 ${styles.card} flex flex-col justify-between ${className}`}>
+    <div className={`card p-4 sm:p-5 ${styles.card} flex flex-col justify-between ${className}`}>
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <span className={`text-xs font-bold uppercase tracking-wider ${styles.label}`}>
@@ -65,7 +65,7 @@ export function UnifiedCard({
           </span>
           {icon && <span className={styles.icon}>{icon}</span>}
         </div>
-        <div className="text-2xl sm:text-3xl font-extrabold text-ink tabular-nums">
+        <div className="text-base sm:text-2xl font-extrabold text-ink tabular-nums">
           {value}
         </div>
         {helper && (

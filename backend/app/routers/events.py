@@ -6,11 +6,10 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.config import settings
 from app.database import get_db
-from app.models import DailyClosing, DebtPayment, EggEvent, Setting, User
+from app.models import EggEvent, Setting, User
 from app.permissions import (
     CLOSINGS_MANAGE,
     EVENTS_CREATE,
@@ -22,56 +21,39 @@ from app.permissions import (
     EVENTS_VOID_OWN,
     has_permission,
 )
-from app.schemas import DebtPaymentResponse, EventCreate, EventResponse, EventUpdate, PaymentRequest
+from app.schemas import EventCreate, EventResponse, EventUpdate, PaymentRequest
 from app.security import (
+    entry_date,
     get_business_date,
+    get_user_permissions,
     require_permission,
     scope_events,
 )
 from app.services.audit import record_audit
 from app.services.book import assert_stock_non_negative
+from app.services.payments import (
+    check_day_not_locked,
+    check_payments_not_locked,
+    pay_debt,
+    payment_responses,
+    unpay_debt,
+)
 
 router = APIRouter(prefix="/events", tags=["events"])
 
 
-def _serialize_event(db: Session, event: EggEvent, user_name: Optional[str] = None) -> EventResponse:
-    if user_name is None:
-        user = db.get(User, event.user_id)
-        user_name = user.name if user else None
-    payment_rows = (
-        db.execute(
-            select(DebtPayment, User.name.label("creator_name"))
-            .outerjoin(User, DebtPayment.created_by == User.id)
-            .where(DebtPayment.event_id == event.id)
-            .order_by(DebtPayment.created_at.desc(), DebtPayment.id.desc())
-        ).all()
-        if event.is_borrowed
-        else []
-    )
-    payments = [
-        DebtPaymentResponse(
-            id=p.DebtPayment.id,
-            event_id=p.DebtPayment.event_id,
-            expense_id=p.DebtPayment.expense_id,
-            amount=p.DebtPayment.amount,
-            payment_date=p.DebtPayment.payment_date,
-            note=p.DebtPayment.note,
-            created_by=p.DebtPayment.created_by,
-            created_by_name=p.creator_name,
-            created_at=p.DebtPayment.created_at,
-        )
-        for p in payment_rows
-    ]
+def serialize_event(event: EggEvent) -> EventResponse:
     return EventResponse(
         id=event.id,
         user_id=event.user_id,
-        user_name=user_name,
+        user_name=event.user.name,
         type=event.type,
         eggs=event.eggs,
         amount=event.amount,
         is_borrowed=event.is_borrowed,
         paid=event.paid,
         amount_paid=event.amount_paid,
+        payment_method=event.payment_method,
         paid_by=event.paid_by,
         paid_at=event.paid_at,
         exclude_from_stock=event.exclude_from_stock,
@@ -83,18 +65,8 @@ def _serialize_event(db: Session, event: EggEvent, user_name: Optional[str] = No
         voided_at=event.voided_at,
         idempotency_key=event.idempotency_key,
         created_at=event.created_at,
-        payments=payments,
+        payments=payment_responses(event),
     )
-
-
-def check_day_not_locked(db: Session, target_date: date) -> None:
-    """Raises 409 Conflict if target_date has already been locked by admin."""
-    closing = db.get(DailyClosing, target_date)
-    if closing and closing.locked:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"detail": f"Day {target_date} is closed and locked for entries", "code": "DAY_LOCKED"},
-        )
 
 
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
@@ -110,13 +82,10 @@ def create_event(
         stmt = select(EggEvent).where(EggEvent.idempotency_key == idempotency_key)
         existing = db.scalar(stmt)
         if existing:
-            return existing
+            return serialize_event(existing)
 
-    today = get_business_date()
-    granted = settings.role_permissions.get(current_user.role, set())
-    can_edit_all = has_permission(granted, EVENTS_EDIT_ALL)
-
-    target_date = payload.business_date if (payload.business_date and can_edit_all) else today
+    can_edit_all = has_permission(get_user_permissions(current_user), EVENTS_EDIT_ALL)
+    target_date = entry_date(current_user, payload.business_date)
     check_day_not_locked(db, target_date)
 
     # 2. Resolve eggs and amount if crates/price_per_crate are provided
@@ -157,6 +126,7 @@ def create_event(
         is_borrowed=is_borrowed,
         paid=paid,
         amount_paid=initial_amount_paid,
+        payment_method=payload.payment_method,
         exclude_from_stock=exclude_from_stock,
         note=payload.note,
         occurred_at=datetime.now(timezone.utc),
@@ -186,7 +156,7 @@ def create_event(
     db.commit()
     db.refresh(event)
 
-    return _serialize_event(db, event, user_name=current_user.name)
+    return serialize_event(event)
 
 
 @router.get("", response_model=List[EventResponse])
@@ -200,7 +170,7 @@ def list_events(
     db: Session = Depends(get_db),
 ):
     """Lists egg events, scoped automatically by ownership and optional filters."""
-    query = select(EggEvent, User.name.label("user_name")).join(User, EggEvent.user_id == User.id)
+    query = select(EggEvent).options(joinedload(EggEvent.user), selectinload(EggEvent.payments))
 
     # Ownership scoping
     query = scope_events(query, current_user)
@@ -217,9 +187,7 @@ def list_events(
         query = query.where(EggEvent.paid.is_(paid_filter))
 
     query = query.order_by(EggEvent.occurred_at.desc(), EggEvent.id.desc())
-    rows = db.execute(query).all()
-
-    return [_serialize_event(db, r.EggEvent, user_name=r.user_name) for r in rows]
+    return [serialize_event(e) for e in db.scalars(query)]
 
 
 @router.patch("/{event_id}", response_model=EventResponse)
@@ -240,7 +208,7 @@ def update_event(
     check_day_not_locked(db, event.business_date)
     today = get_business_date()
 
-    granted = settings.role_permissions.get(current_user.role, set())
+    granted = get_user_permissions(current_user)
     can_edit_all = has_permission(granted, EVENTS_EDIT_ALL)
 
     # Ownership and same-day rule for staff
@@ -293,6 +261,9 @@ def update_event(
         elif event.amount_paid is not None:
             event.paid = Decimal(str(event.amount_paid)) >= Decimal(str(new_amount))
 
+    if payload.payment_method is not None:
+        event.payment_method = payload.payment_method
+
     if payload.is_borrowed is not None:
         if event.type != "sold":
             raise HTTPException(status_code=400, detail="Only sold events can be marked as borrowed")
@@ -325,7 +296,7 @@ def update_event(
     db.commit()
     db.refresh(event)
 
-    return _serialize_event(db, event)
+    return serialize_event(event)
 
 
 @router.post("/{event_id}/pay", response_model=EventResponse)
@@ -335,107 +306,22 @@ def mark_borrowed_sale_paid(
     current_user: User = Depends(require_permission(CLOSINGS_MANAGE)),
     db: Session = Depends(get_db),
 ):
-    """Marks a borrowed (credit) sale as paid in full or in bits (partial payment). Restricted strictly to Admin."""
-    event = db.get(EggEvent, event_id)
+    """Records a full or part payment from a debtor."""
+    event = db.get(EggEvent, event_id, with_for_update=True)
     if not event or event.voided:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"detail": "Event not found", "code": "NOT_FOUND"},
         )
-
     if event.type != "sold" or not event.is_borrowed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"detail": "Only borrowed sales can be marked as paid", "code": "BAD_REQUEST"},
+            detail={"detail": "Only credit sales can be marked as paid", "code": "BAD_REQUEST"},
         )
-
-    total_amount = Decimal(str(event.amount or 0))
-    if event.amount_paid is not None:
-        current_paid = min(total_amount, max(Decimal("0.00"), Decimal(str(event.amount_paid))))
-    else:
-        current_paid = total_amount if event.paid else Decimal("0.00")
-
-    remaining = max(Decimal("0.00"), total_amount - current_paid)
-    now_utc = datetime.now(timezone.utc)
-    pay_date = (payload.payment_date if (payload and payload.payment_date) else get_business_date())
-
-    old_val = {
-        "is_borrowed": event.is_borrowed,
-        "paid": event.paid,
-        "amount_paid": str(current_paid),
-    }
-
-    if payload and payload.set_paid_amount is not None:
-        target_paid = min(total_amount, max(Decimal("0.00"), round(Decimal(str(payload.set_paid_amount)), 2)))
-        pay_delta = target_paid - current_paid
-        new_paid = target_paid
-    elif payload and payload.amount is not None:
-        req_amt = round(Decimal(str(payload.amount)), 2)
-        if remaining > Decimal("0.00"):
-            pay_delta = min(remaining, req_amt)
-            new_paid = round(current_paid + pay_delta, 2)
-        else:
-            # Already marked as paid; if reapply_to_money is requested or adjusting
-            pay_delta = min(total_amount, req_amt)
-            new_paid = total_amount
-    else:
-        # Full remaining payment (default when no body or no amount is sent)
-        pay_delta = remaining if remaining > Decimal("0.00") else total_amount
-        new_paid = total_amount
-
-    if payload and payload.reapply_to_money:
-        setting = db.get(Setting, 1)
-        if setting:
-            # If the item was already marked paid previously (current_paid > 0 and remaining == 0)
-            # or user explicitly wants to force-add the already-paid portion to beginning_money:
-            reapply_amt = (
-                round(Decimal(str(payload.amount)), 2)
-                if payload.amount is not None
-                else (current_paid if (current_paid > Decimal("0.00") and new_paid == current_paid) else Decimal("0.00"))
-            )
-            if reapply_amt > Decimal("0.00"):
-                setting.beginning_money = round(Decimal(str(setting.beginning_money or 0)) + reapply_amt, 2)
-
-    event.amount_paid = new_paid
-    event.paid = bool(new_paid >= total_amount)
-    if new_paid > Decimal("0.00"):
-        event.paid_by = current_user.id
-        event.paid_at = now_utc
-    else:
-        event.paid_by = None
-        event.paid_at = None
-
-    if pay_delta != Decimal("0.00") or (payload and payload.reapply_to_money):
-        logged_amt = pay_delta if pay_delta != Decimal("0.00") else (payload.amount or new_paid)
-        db.add(
-            DebtPayment(
-                event_id=event.id,
-                amount=round(Decimal(str(logged_amt)), 2),
-                payment_date=pay_date,
-                note=payload.note if payload else None,
-                created_by=current_user.id,
-                created_at=now_utc,
-            )
-        )
-
-    record_audit(
-        db=db,
-        user_id=current_user.id,
-        action="event.mark_paid",
-        table_name="egg_events",
-        record_id=str(event.id),
-        old_value=old_val,
-        new_value={
-            "is_borrowed": event.is_borrowed,
-            "paid": event.paid,
-            "amount_paid": str(event.amount_paid),
-            "paid_by": current_user.id,
-        },
-    )
+    pay_debt(db, event, payload, current_user, "event.mark_paid")
     db.commit()
     db.refresh(event)
-
-    return _serialize_event(db, event)
+    return serialize_event(event)
 
 
 @router.post("/{event_id}/unpay", response_model=EventResponse)
@@ -444,46 +330,22 @@ def mark_borrowed_sale_unpaid(
     current_user: User = Depends(require_permission(CLOSINGS_MANAGE)),
     db: Session = Depends(get_db),
 ):
-    """Reverts a borrowed (credit) sale back to unpaid status. Restricted strictly to Admin."""
-    event = db.get(EggEvent, event_id)
+    """Makes the whole amount of a credit sale owed again."""
+    event = db.get(EggEvent, event_id, with_for_update=True)
     if not event or event.voided:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"detail": "Event not found", "code": "NOT_FOUND"},
         )
-
     if event.type != "sold" or not event.is_borrowed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"detail": "Only borrowed sales can have their paid status changed", "code": "BAD_REQUEST"},
+            detail={"detail": "Only credit sales can have their paid status changed", "code": "BAD_REQUEST"},
         )
-
-    old_val = {
-        "is_borrowed": event.is_borrowed,
-        "paid": event.paid,
-        "amount_paid": str(event.amount_paid) if event.amount_paid is not None else None,
-    }
-    event.paid = False
-    event.amount_paid = Decimal("0.00")
-    event.paid_by = None
-    event.paid_at = None
-
-    for p in list(event.payments):
-        db.delete(p)
-
-    record_audit(
-        db=db,
-        user_id=current_user.id,
-        action="event.mark_unpaid",
-        table_name="egg_events",
-        record_id=str(event.id),
-        old_value=old_val,
-        new_value={"is_borrowed": event.is_borrowed, "paid": False, "amount_paid": "0.00"},
-    )
+    unpay_debt(db, event, current_user, "event.mark_unpaid")
     db.commit()
     db.refresh(event)
-
-    return _serialize_event(db, event)
+    return serialize_event(event)
 
 
 @router.post("/{event_id}/void", response_model=EventResponse)
@@ -502,9 +364,10 @@ def void_event(
         )
 
     check_day_not_locked(db, event.business_date)
+    check_payments_not_locked(db, event)
     today = get_business_date()
 
-    granted = settings.role_permissions.get(current_user.role, set())
+    granted = get_user_permissions(current_user)
     can_void_all = has_permission(granted, EVENTS_VOID_ALL)
 
     if not can_void_all:
@@ -532,5 +395,5 @@ def void_event(
     db.commit()
     db.refresh(event)
 
-    return _serialize_event(db, event)
+    return serialize_event(event)
 

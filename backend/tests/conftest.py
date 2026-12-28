@@ -10,6 +10,9 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import JSON
 
+# Tests never touch a real database, not even during app startup
+os.environ["DATABASE_URL"] = "sqlite://"
+
 # Ensure backend root is on path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -19,10 +22,14 @@ from app.models import AuditLog
 AuditLog.__table__.columns["old_value"].type = JSON()
 AuditLog.__table__.columns["new_value"].type = JSON()
 
+from app.config import Settings, settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import User
 from app.security import create_access_token, hash_password
+
+# Test the shipped defaults, whatever the developer's own .env says
+settings.STAFF_PERMISSIONS = Settings.model_fields["STAFF_PERMISSIONS"].default
 
 # In-memory SQLite for instantaneous, isolated tests
 TEST_DATABASE_URL = "sqlite:///:memory:"

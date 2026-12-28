@@ -71,6 +71,7 @@ STAFF_EXPENSE_UNDO_MINUTES=10
 | `expenses:undo_own` | undo own expense within the undo window |
 | `expenses:read` | view expense list and totals |
 | `expenses:edit` | edit or void any expense |
+| `feed:give` | record feed given and see feed left (not its cost) |
 | `summary:read_own` / `summary:read_all` | own totals / full daily book |
 | `reports:read` | history and exports |
 | `closings:manage` | end-of-day count and day locking |
@@ -155,18 +156,27 @@ Only users with `events:edit_all` may correct a business_date.
 | POST | /auth/login | public | returns token |
 | GET | /auth/me | any logged in | includes permissions list |
 | POST | /events | events:create | needs `Idempotency-Key` header |
-| GET | /events?date=&user_id=&type= | events:read_own or read_all | scoped by ownership |
+| GET | /events?date=&user_id=&type= | events:read_own or read_all | scoped by ownership; feed costs only with expenses:read |
 | PATCH | /events/{id} | events:edit_own or edit_all | own + same day, or any |
 | POST | /events/{id}/void | events:void_own or void_all | soft delete, audited |
 | POST | /expenses | expenses:create | sets created_by, business_date |
 | POST | /expenses/{id}/undo | expenses:undo_own | own, within undo window |
-| GET | /expenses?date=&category=&user_id= | expenses:read | staff get 403 |
+| GET | /expenses?from=&to=&category=&status=&offset=&limit= | expenses:read | one page plus totals; `/expenses/export` for CSV |
+| GET, POST, PATCH | /expense-categories | read: expenses:create or read; change: expenses:edit | hidden, never deleted |
+| GET | /debts?status= | closings:manage | debtors and creditors |
+| GET | /cashbook, /cashbook/balances, /cashbook/export | closings:manage | Physical and E-cash |
+| POST | /cashbook/movements, /cashbook/movements/{id}/void, /cashbook/count | closings:manage | |
+| GET | /feed | feed:give or expenses:read | cost only with expenses:read |
+| POST | /feed/usage, /feed/usage/{id}/void | feed:give | never below zero |
+| GET | /records?from=&to=&kind=&q=&offset=&limit= | events:read_own or read_all | scoped by ownership; feed costs only with expenses:read |
+| GET | /records/totals (same filters) | events:read_own or read_all | totals of those records |
 | PATCH | /expenses/{id} | expenses:edit | |
 | POST | /expenses/{id}/void | expenses:edit | |
 | GET | /summary?date= | summary:read_all | full daily book |
 | GET | /summary/mine?date= | summary:read_own | own sales count and amount only |
 | GET | /reports?from=&to= | reports:read | one row per day |
 | GET | /reports/export?from=&to= | reports:read | CSV |
+| GET | /closings | any signed-in user | reconciled days; days due for a reminder (from 8 PM, `closings:manage` only) |
 | GET | /closings/{date} | closings:manage | computed closing + counted |
 | POST | /closings/{date} | closings:manage | save physical count, lock day |
 | GET | /users | users:manage | |
@@ -205,6 +215,17 @@ net      = revenue - (feed + other)
 ```
 All sums exclude voided rows. Calculate on read so a backdated edit corrects later days.
 When a day is closed, store the snapshot in daily_closings, and reads of locked days may use it.
+
+### Dates
+- Only an admin can choose the date of an entry. For staff it is always today (`entry_date` in `security.py`), whatever they send.
+
+### Money (services/cashbook.py)
+- Every balance in the app comes from `_flows()`. Money counts on the day it is paid.
+- Records from before the cash book count as Physical.
+
+### Feed (services/feed.py)
+- Feed left = starting feed + bought (`expenses.feed_kg`) − given (`feed_usage`), in kg; 1 bag = 50 kg.
+- Changes that lower it take a lock first, so two people cannot give the same feed.
 
 ## 10. Audit logging
 Every create, edit, void, undo, close-day, user change and login failure threshold writes to `audit_log`:

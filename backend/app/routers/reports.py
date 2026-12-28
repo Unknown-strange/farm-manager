@@ -1,29 +1,50 @@
-"""Reports router: historical summaries and CSV export."""
+"""Reports router: daily totals over a range, and their CSV export."""
 
-import csv
-import io
-from datetime import date, timedelta
+from datetime import date
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
 from app.permissions import REPORTS_READ
+from app.routers.expenses import category_names
 from app.schemas import ReportRow
 from app.security import get_business_date, require_permission
-from app.services.book import calculate_daily_book
+from app.services.book import calculate_period_summary
+from app.services.csv_export import csv_response
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
-def get_dates_in_range(start_date: date, end_date: date) -> List[date]:
-    if start_date > end_date:
+def _report_rows(db: Session, from_date: Optional[date], to_date: Optional[date]) -> List[ReportRow]:
+    end = to_date or get_business_date()
+    start = from_date or date(2000, 1, 1)
+    if start > end:
         raise HTTPException(status_code=400, detail="Start date cannot be after end date")
-    delta = (end_date - start_date).days
-    return [start_date + timedelta(days=i) for i in range(delta + 1)]
+    summary = calculate_period_summary(db, start, end)
+    return [
+        ReportRow(
+            business_date=eggs["date"],
+            opening=eggs["opening_eggs"],
+            gotten=eggs["received_eggs"],
+            cracked=eggs["cracked_eggs"],
+            sold=eggs["sold_eggs"],
+            closing=eggs["closing_eggs"],
+            revenue=money["cash_revenue"],
+            borrowed_amount=money["borrowed_amount"],
+            feed=money["feed_expenses"],
+            other=money["other_expenses"],
+            expenses_by_category=money["expenses_by_category"],
+            total_expenses=money["total_expenses"],
+            net_margin=money["cash_revenue"] - money["cash_spent"],
+            projected_net_margin=money["total_sales_value"] - money["total_expenses"],
+            logged_by=money["logged_by"],
+            reconciled=eggs["reconciled"],
+        )
+        for eggs, money in zip(summary["daily_egg_stock"], summary["daily_financials"])
+    ]
 
 
 @router.get("", response_model=List[ReportRow])
@@ -33,37 +54,8 @@ def get_reports(
     current_user: User = Depends(require_permission(REPORTS_READ)),
     db: Session = Depends(get_db),
 ):
-    """Returns daily book summary rows over a specified date range."""
-    today = get_business_date()
-    start = from_date if from_date else (today - timedelta(days=30))
-    end = to_date if to_date else today
-
-    # Check which dates in range have data or closings
-    dates = get_dates_in_range(start, end)
-    results: List[ReportRow] = []
-
-    for d in dates:
-        book = calculate_daily_book(db, d)
-        results.append(
-            ReportRow(
-                business_date=book["business_date"],
-                opening=book["opening"],
-                gotten=book["gotten"],
-                cracked=book["cracked"],
-                sold=book["sold"],
-                closing=book["closing"],
-                revenue=book["revenue"],
-                borrowed_amount=book["borrowed_amount"],
-                feed=book["feed"],
-                other=book["other"],
-                total_expenses=book["total_expenses"],
-                net_margin=book["net_margin"],
-                projected_net_margin=book["projected_net_margin"],
-                logged_by=book.get("logged_by", []),
-                reconciled=book.get("reconciled", False),
-            )
-        )
-    return results
+    """Daily totals, oldest first; without dates, everything. Ranges over 60 days skip days with no records."""
+    return _report_rows(db, from_date, to_date)
 
 
 @router.get("/export")
@@ -73,53 +65,21 @@ def export_reports_csv(
     current_user: User = Depends(require_permission(REPORTS_READ)),
     db: Session = Depends(get_db),
 ):
-    """Exports daily book summary rows as a downloadable CSV."""
-    today = get_business_date()
-    start = from_date if from_date else (today - timedelta(days=30))
-    end = to_date if to_date else today
-
-    dates = get_dates_in_range(start, end)
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "Business Date",
-        "Opening Eggs",
-        "Gotten Eggs",
-        "Cracked Eggs",
-        "Sold Eggs",
-        "Closing Eggs",
-        "Sales Revenue (GH₵)",
-        "Feed Expenses (GH₵)",
-        "Other Expenses (GH₵)",
-        "Total Expenses (GH₵)",
-        "Net Margin (GH₵)",
-        "Logged By Staff",
-    ])
-
-    for d in dates:
-        book = calculate_daily_book(db, d)
-        logged_by_str = ", ".join(book.get("logged_by", [])) if book.get("logged_by") else "None"
-        writer.writerow([
-            str(book["business_date"]),
-            book["opening"],
-            book["gotten"],
-            book["cracked"],
-            book["sold"],
-            book["closing"],
-            f"{book['revenue']:.2f}",
-            f"{book['feed']:.2f}",
-            f"{book['other']:.2f}",
-            f"{book['total_expenses']:.2f}",
-            f"{book['net_margin']:.2f}",
-            logged_by_str,
+    """The same daily totals with one column for every expense category used in the range."""
+    report = _report_rows(db, from_date, to_date)
+    names = category_names(db)
+    used = sorted({slug for r in report for slug in r.expenses_by_category}, key=lambda x: names.get(x, x))
+    rows = [[
+        "Business Date", "Opening Eggs", "Eggs Added", "Cracked Eggs", "Sold Eggs", "Closing Eggs", "Sales Paid",
+        *(f"{names.get(slug, slug)} Expenses" for slug in used),
+        "Corrections", "Total Expenses", "Net", "Recorded By",
+    ]]
+    for r in report:
+        by_category = r.expenses_by_category
+        rows.append([
+            r.business_date, r.opening, r.gotten, r.cracked, r.sold, r.closing, f"{r.revenue:.2f}",
+            *(f"{by_category.get(slug, 0):.2f}" for slug in used),
+            f"{r.total_expenses - sum(by_category.values()):.2f}",
+            f"{r.total_expenses:.2f}", f"{r.net_margin:.2f}", ", ".join(r.logged_by),
         ])
-
-    output.seek(0)
-    filename = f"eggbook_report_{start}_{end}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
-
+    return csv_response(rows, "daily_totals.csv")

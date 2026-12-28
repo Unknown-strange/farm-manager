@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -29,20 +29,14 @@ export function Login() {
 
   // Already logged in → redirect immediately
   if (user) {
-    const dest = user.permissions.includes('*') || user.permissions.includes('summary:read_all')
-      ? '/dashboard'
-      : '/home'
-    navigate(dest, { replace: true })
-    return null
+    return <Navigate to="/today" replace />
   }
 
   const onSubmit = async (data: FormValues) => {
     setServerError('')
     try {
-      const me = await login(data.username, data.password)
-      const hasAdminAccess = me.permissions.includes('*') || me.permissions.includes('summary:read_all')
-      const defaultDest = hasAdminAccess ? '/dashboard' : '/home'
-      const dest = sessionStorage.getItem('postLoginRedirect') ?? defaultDest
+      await login(data.username, data.password)
+      const dest = sessionStorage.getItem('postLoginRedirect') ?? '/today'
       sessionStorage.removeItem('postLoginRedirect')
       navigate(dest, { replace: true })
     } catch (err: unknown) {

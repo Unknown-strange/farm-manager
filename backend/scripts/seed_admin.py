@@ -15,6 +15,8 @@ from app.security import hash_password
 
 
 def seed():
+    if not (settings.SEED_ADMIN_USERNAME and settings.SEED_ADMIN_PASSWORD):
+        sys.exit("Set SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD in .env first.")
     print("🌱 Running Egg Book user & settings seed...")
     # Ensure tables exist in PostgreSQL
     Base.metadata.create_all(bind=engine)

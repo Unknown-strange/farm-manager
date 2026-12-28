@@ -12,6 +12,7 @@ venv/
 .env
 
 # Database
+backups/
 postgres_data/
 
 # OS / IDE

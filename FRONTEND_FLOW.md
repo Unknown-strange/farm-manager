@@ -64,9 +64,7 @@ The backend is the real gatekeeper. The frontend only mirrors it so people don't
 1. App loads -> `AuthContext` looks for a stored token.
 2. No token -> redirect to `/login`.
 3. Login form submits to `POST /auth/login` -> store token -> `GET /auth/me`.
-4. Redirect after login:
-   - has `summary:read_all` -> `/dashboard`
-   - otherwise -> `/home`
+4. After login, everybody goes to `/today`.
 5. Axios request interceptor adds `Authorization: Bearer <token>`.
 6. Axios response interceptor: on 401, clear auth and go to `/login`. On 403, show a "Not allowed" toast.
 7. Logout clears the token and the TanStack Query cache.
@@ -77,20 +75,21 @@ Token storage: keep it in memory plus sessionStorage for refresh survival, or us
 | Path | Screen | Needs permission |
 |---|---|---|
 | /login | Login | public |
-| /home | Staff home | events:create |
+| /today | Today (admin) / Home (staff: own totals and records) | any logged in (each part checks its own) |
 | /sale | Record Sale | events:create |
-| /received | Eggs Received | events:create |
-| /cracked | Cracked Eggs | events:create |
-| /expense | Add Expense | expenses:create |
-| /my-entries | My Entries | events:read_own |
-| /dashboard | Daily Book | summary:read_all |
-| /entries | All Entries | events:read_all |
-| /expenses | Expense list | expenses:read |
-| /history | History | reports:read |
-| /end-of-day | End of Day | closings:manage |
-| /users | Users | users:manage |
-| /settings | Settings | settings:manage |
+| /egg-stock | Egg Stock | summary:read_all |
+| /egg-stock/add, /egg-stock/cracked | Add Eggs, Cracked Eggs | events:create |
+| /feed | Feed | feed:give or expenses:read |
+| /feed/give | Give Feed | feed:give |
+| /expenses | Expenses | expenses:read |
+| /expenses/add | Add Expense (`?category=feed` to buy feed) | expenses:create |
+| /cash-book | Cash Book | closings:manage |
+| /debtors, /debtors/creditors | Debtors, Creditors | closings:manage |
+| /records | Records | events:read_all |
+| /records/totals | Totals for each day | reports:read |
+| /settings/:tab | Settings | password for all; other tabs by permission |
 
+Old addresses redirect (`REDIRECTS` in `components/layout/navItems.tsx`).
 Unknown route -> NotFound. Missing permission -> Forbidden page.
 
 ## 6. Layout (desktop)
@@ -99,17 +98,8 @@ Unknown route -> NotFound. Missing permission -> Forbidden page.
 - Content: max width 1100px, centered, 32px padding.
 - Forms: centered card, max width 560px.
 
-Sidebar items by permission:
-- Home, Record Sale, Eggs Received, Cracked Eggs -> `events:create`
-- Add Expense -> `expenses:create`
-- My Entries -> `events:read_own`
-- Dashboard -> `summary:read_all`
-- Entries -> `events:read_all`
-- Expenses -> `expenses:read`
-- History -> `reports:read`
-- End of Day -> `closings:manage`
-- Users -> `users:manage`
-- Settings -> `settings:manage`
+Menus live in `components/layout/navItems.tsx`: `WORKER_NAV_ITEMS` (staff menu, and the admin's top bar)
+and `ADMIN_NAV_ITEMS` (admin's side menu).
 
 ## 7. Core helpers
 
@@ -134,59 +124,23 @@ If eggs >= perCrate, auto-convert. Value passed up to the form is always the sin
 ### Login
 Username + password -> Sign in -> error "Wrong username or password" -> redirect by permission.
 
-### Staff Home
-Four action cards (Sale, Received, Cracked, Expense) + "My entries today" table + own sales count/total from `GET /summary/mine`.
-No stock, expense totals or profit.
+### Forms
+There is one form for each job (`EggForm`, `ExpenseForm`, `GiveFeedForm`, `RecordSale`). Buying feed is an expense
+in the Feed category with kilograms. Dates can be chosen by people allowed to edit all records.
 
-### Record Sale / Received / Cracked
-- Form: EggQuantityInput (+ CurrencyInput for sale, optional note for received/cracked).
-- Submit -> `POST /events` with a fresh `Idempotency-Key` (uuid generated when the form mounts, regenerated after success).
-- Disable button while pending. On success: toast, reset form, refocus first field, invalidate `["events"]`.
-- Validation (Zod): eggs > 0, amount >= 0.
+### Lists
+When a table has no room for its columns, `.stack-table` in `index.css` turns each row into a card. Form pages never show lists.
+Lists show every date until a filter is chosen (`DateFilter`). `QueryState` shows "Loading" or
+"Could not load, try again", so "None" always means none.
 
-### Add Expense
-- Segmented control Feed | Other. Name field appears only for Other.
-- Quantity (optional text), Amount.
-- Submit -> `POST /expenses`.
-- On success show only "Expense saved" with an Undo button and countdown (from `undo_until` in the response).
-  Undo -> `POST /expenses/{id}/undo`.
-- Never fetch or display any expense list for users without `expenses:read`.
-
-### My Entries
-Date selector -> `GET /events?date=` (server returns only own rows for staff).
-Table with Edit and Void shown only for today's rows and when `can("events:edit_own")` / `can("events:void_own")`.
-Void opens ConfirmDialog.
-
-### Dashboard (admin daily book)
-- Date picker -> `GET /summary?date=`.
-- Stat cards: Remaining after today, Amount from sales, Total spent, Sales minus expenses.
-- Book card in paper-book order. "By worker" card (click -> Entries filtered).
-- Warning banner for negative stock or unclosed day after 8 PM.
-- "Quick add" dropdown reuses the same forms in a modal.
-
-### Entries
-Filters (type chips, user dropdown, date) -> `GET /events`. Edit and Void per row. Voided rows greyed.
-
-### Expenses
-Date picker, summary strip (feed, other, total), filters, table with "Recorded by". Add / edit / void.
-
-### History
-Date range -> `GET /reports?from=&to=`. Bar chart (sales vs expenses) + table. Row click -> Dashboard for that date. Export CSV button -> `/reports/export`.
-
-### End of Day
-`GET /closings/{date}` -> shows computed closing. Physical count input -> difference shown live
-("Matches" / "Short by 1 crate + 4 eggs") -> "Close the day" -> ConfirmDialog -> `POST /closings/{date}`.
-
-### Users
-Table, "+ Add" modal (name, username, temporary password, role = Admin or Staff), toggle Active, Reset password.
-
-### Settings
-Eggs per crate, currency -> `PATCH /settings`.
+### Reconciliation (`/reconciliation`)
+`GET /closings/{date}` gives what the book expects. Counting eggs, Physical and E-cash shows over or short,
+and any money difference is written in the Cash Book. Opening the day again takes it back.
+`GET /closings` lists reconciled days, which `RecordDate` marks on every record, and the days the home page reminds about.
 
 ## 9. Data fetching conventions
-- One API file per resource, one TanStack Query hook per call (`useEvents(date)`, `useSummary(date)`).
-- Query keys: `["events", date, filters]`, `["summary", date]`, `["expenses", date, filters]`.
-- After a mutation, invalidate the related keys so the daily book refreshes.
+- One API file per resource.
+- `useSave` (lib/hooks.ts) shows the result and refreshes every query, because one entry can change several balances.
 - Never call admin-only endpoints from staff screens. Gate the hook with `enabled: can(...)`.
 
 ## 10. Forms and feedback
@@ -203,17 +157,7 @@ npm install
 cp .env.example .env     # VITE_API_URL=http://localhost:8000
 npm run dev              # http://localhost:5173
 ```
-Build order:
-1. Vite + Tailwind + router + AppShell
-2. API client, AuthContext, Login, ProtectedRoute, RequirePermission
-3. eggs.ts, money.ts, EggQuantityInput, CurrencyInput
-4. Staff screens: Home, Sale, Received, Cracked, Expense, My Entries
-5. Admin screens: Dashboard, Entries, Expenses
-6. History, End of Day, Users, Settings
-7. Polish: toasts, empty states, dark mode
-8. Mobile responsiveness pass
-
-Before merging: `npm run lint && npm run build`.
+Before merging: `npm run lint && npm run build && npm test`.
 
 ## 12. Deployment
 `npm run build`, serve `dist/` from Netlify, Vercel or Nginx. Set `VITE_API_URL` to the production API and add that origin to the backend `CORS_ORIGINS`.

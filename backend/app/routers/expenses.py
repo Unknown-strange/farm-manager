@@ -1,16 +1,17 @@
 """Expenses router: recording expenses with undo windows and privacy protection."""
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.models import DailyClosing, DebtPayment, Expense, Setting, User
+from app.models import DebtPayment, Expense, ExpenseCategory, User
 from app.permissions import (
     EXPENSES_CREATE,
     EXPENSES_EDIT,
@@ -19,50 +20,43 @@ from app.permissions import (
     has_permission,
 )
 from app.schemas import (
-    DebtPaymentResponse,
+    ExpenseCategoryCreate,
+    ExpenseCategoryResponse,
+    ExpenseCategoryUpdate,
     ExpenseCreate,
     ExpenseCreateResponse,
+    ExpensePage,
     ExpenseResponse,
     ExpenseUpdate,
     PaymentRequest,
 )
 from app.security import (
-    get_business_date,
+    entry_date,
+    get_user_permissions,
     require_permission,
 )
 from app.services.audit import record_audit
+from app.services.book import _expense_category_expr, expense_totals_by_category
+from app.services.cashbook import METHOD_NAMES, ZERO, _between
+from app.services.csv_export import csv_response
+from app.services.feed import assert_feed_not_negative, lock_feed
+from app.services.payments import (
+    check_day_not_locked,
+    check_payments_not_locked,
+    pay_debt,
+    payment_responses,
+    unpay_debt,
+)
 
 router = APIRouter(prefix="/expenses", tags=["expenses"])
+categories_router = APIRouter(prefix="/expense-categories", tags=["expenses"])
 
 
-def _serialize_expense(db: Session, expense: Expense, creator_name: Optional[str] = None) -> ExpenseResponse:
-    if creator_name is None:
-        creator = db.get(User, expense.created_by)
-        creator_name = creator.name if creator else None
-    payment_rows = (
-        db.execute(
-            select(DebtPayment, User.name.label("creator_name"))
-            .outerjoin(User, DebtPayment.created_by == User.id)
-            .where(DebtPayment.expense_id == expense.id)
-            .order_by(DebtPayment.created_at.desc(), DebtPayment.id.desc())
-        ).all()
-        if (expense.is_borrowed or expense.category == "borrowed" or not expense.paid)
-        else []
-    )
-    payments = [
-        DebtPaymentResponse(
-            id=p.DebtPayment.id,
-            event_id=p.DebtPayment.event_id,
-            expense_id=p.DebtPayment.expense_id,
-            amount=p.DebtPayment.amount,
-            payment_date=p.DebtPayment.payment_date,
-            note=p.DebtPayment.note,
-            created_by=p.DebtPayment.created_by,
-            created_by_name=p.creator_name,
-            created_at=p.DebtPayment.created_at,
-        )
-        for p in payment_rows
-    ]
+def category_names(db: Session) -> dict:
+    return {c.slug: c.name for c in db.scalars(select(ExpenseCategory))}
+
+
+def serialize_expense(expense: Expense) -> ExpenseResponse:
     return ExpenseResponse(
         id=expense.id,
         category=expense.category,
@@ -72,26 +66,25 @@ def _serialize_expense(db: Session, expense: Expense, creator_name: Optional[str
         is_borrowed=bool(expense.is_borrowed),
         paid=bool(expense.paid),
         amount_paid=expense.amount_paid,
+        payment_method=expense.payment_method,
+        feed_kg=expense.feed_kg,
         paid_by=expense.paid_by,
         paid_at=expense.paid_at,
         business_date=expense.business_date,
         created_by=expense.created_by,
-        created_by_name=creator_name,
+        created_by_name=expense.creator.name,
         voided=expense.voided,
         voided_by=expense.voided_by,
         voided_at=expense.voided_at,
         created_at=expense.created_at,
-        payments=payments,
+        payments=payment_responses(expense),
     )
 
 
-def check_day_not_locked(db: Session, target_date: date) -> None:
-    closing = db.get(DailyClosing, target_date)
-    if closing and closing.locked:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"detail": f"Day {target_date} is locked", "code": "DAY_LOCKED"},
-        )
+def _check_category(db: Session, slug: str) -> None:
+    category = db.get(ExpenseCategory, slug)
+    if not category or not category.is_active:
+        raise HTTPException(status_code=400, detail="Choose an expense category from the list")
 
 
 @router.post("", response_model=ExpenseCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -101,23 +94,26 @@ def create_expense(
     db: Session = Depends(get_db),
 ):
     """Creates a new expense. Returns minimal payload with undo window to protect financial privacy."""
-    today = get_business_date()
-    granted = settings.role_permissions.get(current_user.role, set())
+    granted = get_user_permissions(current_user)
     can_edit_expenses = has_permission(granted, EXPENSES_EDIT)
-    target_date = payload.business_date if (payload.business_date and can_edit_expenses) else today
+    target_date = entry_date(current_user, payload.business_date)
     check_day_not_locked(db, target_date)
+    _check_category(db, payload.category)
+    if payload.category == "feed" and not can_edit_expenses:
+        raise HTTPException(status_code=403, detail="Only an admin can record feed purchases")
 
     now_utc = datetime.now(timezone.utc)
     undo_until = now_utc + timedelta(minutes=settings.STAFF_EXPENSE_UNDO_MINUTES)
 
     is_borrowed_flag = bool(payload.is_borrowed or payload.category == "borrowed")
-    default_name = "Crates" if payload.category == "crates" else "Feed"
 
     expense = Expense(
         category=payload.category,
-        name=payload.name if payload.name else default_name,
+        name=payload.name,
         quantity=payload.quantity,
         amount=payload.amount,
+        payment_method=payload.payment_method,
+        feed_kg=payload.feed_kg,
         is_borrowed=is_borrowed_flag,
         paid=not is_borrowed_flag,
         amount_paid=Decimal("0.00") if is_borrowed_flag else Decimal(str(payload.amount)),
@@ -140,6 +136,8 @@ def create_expense(
             "amount": str(expense.amount),
             "is_borrowed": expense.is_borrowed,
             "paid": expense.paid,
+            "payment_method": expense.payment_method,
+            "feed_kg": str(expense.feed_kg) if expense.feed_kg is not None else None,
             "business_date": str(expense.business_date),
         },
     )
@@ -187,9 +185,14 @@ def undo_expense(
             detail={"detail": "Expense undo window has expired", "code": "UNDO_EXPIRED"},
         )
 
+    if expense.feed_kg is not None:
+        lock_feed(db)
     expense.voided = True
     expense.voided_by = current_user.id
     expense.voided_at = now_utc
+    db.flush()
+    if expense.feed_kg is not None:
+        assert_feed_not_negative(db)
 
     record_audit(
         db=db,
@@ -204,28 +207,80 @@ def undo_expense(
     return {"detail": "Expense successfully undone"}
 
 
-@router.get("", response_model=List[ExpenseResponse])
-def list_expenses(
-    target_date: Optional[date] = Query(None, alias="date"),
+def _expense_filters(
+    from_date: Optional[date] = Query(None, alias="from"),
+    to_date: Optional[date] = Query(None, alias="to"),
     category: Optional[str] = None,
+    payment_status: Optional[Literal["paid", "unpaid"]] = Query(None, alias="status"),
     user_id: Optional[int] = None,
+) -> list:
+    """Query conditions shared by the expense table and its export."""
+    conditions = [Expense.voided.is_(False), *_between(Expense.business_date, from_date, to_date)]
+    if category:
+        conditions.append(_expense_category_expr() == category)
+    if payment_status:
+        conditions.append(Expense.paid.is_(payment_status == "paid"))
+    if user_id:
+        conditions.append(Expense.created_by == user_id)
+    return conditions
+
+
+def _expense_query(conditions: list):
+    return (
+        select(Expense)
+        .where(*conditions)
+        .options(joinedload(Expense.creator), selectinload(Expense.payments).joinedload(DebtPayment.creator))
+        .order_by(Expense.business_date.desc(), Expense.id.desc())
+    )
+
+
+@router.get("", response_model=ExpensePage)
+def list_expenses(
+    conditions: list = Depends(_expense_filters),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(require_permission(EXPENSES_READ)),
     db: Session = Depends(get_db),
 ):
-    """Lists expenses. Forbidden for staff users who lack expenses:read permission."""
-    query = select(Expense, User.name.label("creator_name")).join(User, Expense.created_by == User.id)
+    """One page of expenses, newest first, with totals for everything that matches the filter."""
+    totals = expense_totals_by_category(db, *conditions)
+    paid = sum((p for p, _ in totals.values()), ZERO)
+    unpaid = sum((u for _, u in totals.values()), ZERO)
+    return ExpensePage(
+        items=[serialize_expense(e) for e in db.scalars(_expense_query(conditions).offset(offset).limit(limit))],
+        count=db.scalar(select(func.count()).select_from(Expense).where(*conditions)),
+        total=paid + unpaid,
+        paid=paid,
+        unpaid=unpaid,
+        by_category={slug: p + u for slug, (p, u) in totals.items()},
+    )
 
-    if target_date:
-        query = query.where(Expense.business_date == target_date)
-    if category:
-        query = query.where(Expense.category == category)
-    if user_id:
-        query = query.where(Expense.created_by == user_id)
 
-    query = query.order_by(Expense.created_at.desc(), Expense.id.desc())
-    rows = db.execute(query).all()
-
-    return [_serialize_expense(db, r.Expense, creator_name=r.creator_name) for r in rows]
+@router.get("/export")
+def export_expenses(
+    conditions: list = Depends(_expense_filters),
+    current_user: User = Depends(require_permission(EXPENSES_READ)),
+    db: Session = Depends(get_db),
+):
+    """Every expense that matches the filter, as CSV."""
+    names = category_names(db)
+    rows = [["Date", "Category", "What it was for", "Quantity", "Feed (kg)", "Paid with", "Amount", "Paid", "Not paid", "Recorded by"]]
+    for e in (serialize_expense(x) for x in db.scalars(_expense_query(conditions))):
+        # Part payments can mix physical and e-cash, so list what was actually used
+        methods = {p.payment_method for p in e.payments} or ({e.payment_method} if e.amount_paid else set())
+        rows.append([
+            e.business_date,
+            names.get(e.category, e.category),
+            e.name,
+            e.quantity or "",
+            e.feed_kg if e.feed_kg is not None else "",
+            " + ".join(METHOD_NAMES[m] for m in sorted(methods, reverse=True)),
+            f"{e.amount:.2f}",
+            f"{e.amount_paid:.2f}",
+            f"{e.amount_remaining:.2f}",
+            e.created_by_name,
+        ])
+    return csv_response(rows, "expenses.csv")
 
 
 @router.patch("/{expense_id}", response_model=ExpenseResponse)
@@ -255,7 +310,11 @@ def update_expense(
         "amount_paid": str(expense.amount_paid) if expense.amount_paid is not None else None,
     }
 
-    if payload.category is not None:
+    if payload.payment_method is not None:
+        expense.payment_method = payload.payment_method
+    if payload.category is not None and payload.category != expense.category:
+        if payload.category != "borrowed":
+            _check_category(db, payload.category)
         expense.category = payload.category
         if payload.category == "borrowed" and payload.is_borrowed is None:
             expense.is_borrowed = True
@@ -281,6 +340,16 @@ def update_expense(
             expense.paid = True
             expense.amount_paid = expense.amount
 
+    old_kg = expense.feed_kg
+    if expense.category != "feed":
+        expense.feed_kg = None
+    elif payload.feed_kg is not None:
+        expense.feed_kg = payload.feed_kg
+    if expense.feed_kg != old_kg:
+        lock_feed(db)
+        db.flush()
+        assert_feed_not_negative(db)
+
     record_audit(
         db=db,
         user_id=current_user.id,
@@ -301,7 +370,7 @@ def update_expense(
     db.commit()
     db.refresh(expense)
 
-    return _serialize_expense(db, expense)
+    return serialize_expense(expense)
 
 
 @router.post("/{expense_id}/pay", response_model=ExpenseResponse)
@@ -311,100 +380,17 @@ def mark_expense_paid(
     current_user: User = Depends(require_permission(EXPENSES_EDIT)),
     db: Session = Depends(get_db),
 ):
-    """Marks a borrowed expense as paid in full or in bits (partial payment), deducting it from Money We Have."""
-    expense = db.get(Expense, expense_id)
+    """Records a full or part payment to a creditor."""
+    expense = db.get(Expense, expense_id, with_for_update=True)
     if not expense or expense.voided:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"detail": "Expense not found", "code": "NOT_FOUND"},
         )
-
-    total_amount = Decimal(str(expense.amount or 0))
-    if expense.amount_paid is not None:
-        current_paid = min(total_amount, max(Decimal("0.00"), Decimal(str(expense.amount_paid))))
-    else:
-        current_paid = total_amount if expense.paid else Decimal("0.00")
-
-    remaining = max(Decimal("0.00"), total_amount - current_paid)
-    now_utc = datetime.now(timezone.utc)
-    pay_date = (payload.payment_date if (payload and payload.payment_date) else get_business_date())
-
-    old_val = {
-        "paid": expense.paid,
-        "amount_paid": str(current_paid),
-    }
-
-    if payload and payload.set_paid_amount is not None:
-        target_paid = min(total_amount, max(Decimal("0.00"), round(Decimal(str(payload.set_paid_amount)), 2)))
-        pay_delta = target_paid - current_paid
-        new_paid = target_paid
-    elif payload and payload.amount is not None:
-        req_amt = round(Decimal(str(payload.amount)), 2)
-        if remaining > Decimal("0.00"):
-            pay_delta = min(remaining, req_amt)
-            new_paid = round(current_paid + pay_delta, 2)
-        else:
-            pay_delta = min(total_amount, req_amt)
-            new_paid = total_amount
-    else:
-        # Full remaining payment (default when no body or no amount is sent)
-        pay_delta = remaining if remaining > Decimal("0.00") else total_amount
-        new_paid = total_amount
-
-    if payload and payload.reapply_to_money:
-        setting = db.get(Setting, 1)
-        if setting:
-            # If the expense was already marked paid previously before target_present_money was set,
-            # or user explicitly wants to force-deduct the already-paid portion from Money We Have:
-            reapply_amt = (
-                round(Decimal(str(payload.amount)), 2)
-                if payload.amount is not None
-                else (current_paid if (current_paid > Decimal("0.00") and new_paid == current_paid) else Decimal("0.00"))
-            )
-            if reapply_amt > Decimal("0.00"):
-                setting.beginning_money = round(Decimal(str(setting.beginning_money or 0)) - reapply_amt, 2)
-
-    expense.is_borrowed = True
-    expense.amount_paid = new_paid
-    expense.paid = bool(new_paid >= total_amount)
-    if new_paid > Decimal("0.00"):
-        expense.paid_by = current_user.id
-        expense.paid_at = now_utc
-    else:
-        expense.paid_by = None
-        expense.paid_at = None
-
-    if pay_delta != Decimal("0.00") or (payload and payload.reapply_to_money):
-        logged_amt = pay_delta if pay_delta != Decimal("0.00") else (payload.amount or new_paid)
-        db.add(
-            DebtPayment(
-                expense_id=expense.id,
-                amount=round(Decimal(str(logged_amt)), 2),
-                payment_date=pay_date,
-                note=payload.note if payload else None,
-                created_by=current_user.id,
-                created_at=now_utc,
-            )
-        )
-
-    record_audit(
-        db=db,
-        user_id=current_user.id,
-        action="expense.pay",
-        table_name="expenses",
-        record_id=str(expense.id),
-        old_value=old_val,
-        new_value={
-            "paid": expense.paid,
-            "amount_paid": str(expense.amount_paid),
-            "paid_by": current_user.id,
-            "paid_at": str(now_utc),
-        },
-    )
+    pay_debt(db, expense, payload, current_user, "expense.pay")
     db.commit()
     db.refresh(expense)
-
-    return _serialize_expense(db, expense)
+    return serialize_expense(expense)
 
 
 @router.post("/{expense_id}/unpay", response_model=ExpenseResponse)
@@ -413,40 +399,17 @@ def mark_expense_unpaid(
     current_user: User = Depends(require_permission(EXPENSES_EDIT)),
     db: Session = Depends(get_db),
 ):
-    """Reverts a paid borrowed expense back to unpaid (Admin only), restoring Money We Have."""
-    expense = db.get(Expense, expense_id)
+    """Makes the whole amount of an expense owed again."""
+    expense = db.get(Expense, expense_id, with_for_update=True)
     if not expense or expense.voided:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"detail": "Expense not found", "code": "NOT_FOUND"},
         )
-
-    old_val = {
-        "paid": expense.paid,
-        "amount_paid": str(expense.amount_paid) if expense.amount_paid is not None else None,
-    }
-    expense.is_borrowed = True
-    expense.paid = False
-    expense.amount_paid = Decimal("0.00")
-    expense.paid_by = None
-    expense.paid_at = None
-
-    for p in list(expense.payments):
-        db.delete(p)
-
-    record_audit(
-        db=db,
-        user_id=current_user.id,
-        action="expense.unpay",
-        table_name="expenses",
-        record_id=str(expense.id),
-        old_value=old_val,
-        new_value={"paid": False, "amount_paid": "0.00", "paid_by": None, "paid_at": None},
-    )
+    unpay_debt(db, expense, current_user, "expense.unpay")
     db.commit()
     db.refresh(expense)
-
-    return _serialize_expense(db, expense)
+    return serialize_expense(expense)
 
 
 @router.post("/{expense_id}/void", response_model=ExpenseResponse)
@@ -465,10 +428,16 @@ def void_expense(
         )
 
     check_day_not_locked(db, expense.business_date)
+    check_payments_not_locked(db, expense)
 
+    if expense.feed_kg is not None:
+        lock_feed(db)
     expense.voided = True
     expense.voided_by = current_user.id
     expense.voided_at = datetime.now(timezone.utc)
+    db.flush()
+    if expense.feed_kg is not None:
+        assert_feed_not_negative(db)
 
     record_audit(
         db=db,
@@ -482,5 +451,56 @@ def void_expense(
     db.commit()
     db.refresh(expense)
 
-    return _serialize_expense(db, expense)
+    return serialize_expense(expense)
 
+
+@categories_router.get("", response_model=List[ExpenseCategoryResponse])
+def list_categories(
+    current_user: User = Depends(require_permission(EXPENSES_CREATE, EXPENSES_READ)),
+    db: Session = Depends(get_db),
+):
+    """All categories, including hidden ones, because old expenses still need their names."""
+    return db.scalars(select(ExpenseCategory).order_by(func.lower(ExpenseCategory.name))).all()
+
+
+@categories_router.post("", response_model=ExpenseCategoryResponse, status_code=status.HTTP_201_CREATED)
+def create_category(
+    payload: ExpenseCategoryCreate,
+    current_user: User = Depends(require_permission(EXPENSES_EDIT)),
+    db: Session = Depends(get_db),
+):
+    """Adds a category. Adding one that was hidden brings it back."""
+    name = " ".join(payload.name.split())
+    slug = re.sub(r"\W+", "-", name.lower()).strip("-")
+    if not slug or slug == "borrowed":
+        raise HTTPException(status_code=400, detail="Choose another name for this category")
+    category = db.get(ExpenseCategory, slug)
+    if category and category.is_active:
+        raise HTTPException(status_code=409, detail=f"{category.name} is already in the list")
+    if category:
+        category.is_active = True
+    else:
+        category = ExpenseCategory(slug=slug, name=name, is_active=True)
+        db.add(category)
+    record_audit(db, current_user.id, "category.create", "expense_categories", slug, new_value={"name": category.name})
+    db.commit()
+    return category
+
+
+@categories_router.patch("/{slug}", response_model=ExpenseCategoryResponse)
+def update_category(
+    slug: str,
+    payload: ExpenseCategoryUpdate,
+    current_user: User = Depends(require_permission(EXPENSES_EDIT)),
+    db: Session = Depends(get_db),
+):
+    """Hides a category from new expenses, or brings it back. Old expenses keep it."""
+    category = db.get(ExpenseCategory, slug)
+    if not category:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if slug == "feed" and not payload.is_active:
+        raise HTTPException(status_code=400, detail="Feed is used by the Feed page and cannot be hidden")
+    category.is_active = payload.is_active
+    record_audit(db, current_user.id, "category.update", "expense_categories", slug, new_value={"is_active": payload.is_active})
+    db.commit()
+    return category

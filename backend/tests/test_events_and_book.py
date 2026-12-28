@@ -220,7 +220,7 @@ def test_single_eggs_borrowed_sale_admin_pay_and_period_summaries(client, staff_
     # 4. Record an expense of 80.00
     client.post(
         "/expenses",
-        json={"category": "feed", "name": "Feed", "amount": 80.00},
+        json={"category": "crates", "name": "Crates", "amount": 80.00},
         headers=staff_headers,
     )
 
@@ -304,7 +304,7 @@ def test_soft_delete_staff_preserves_all_historical_data(client, admin_headers):
 
     r_exp = client.post(
         "/expenses",
-        json={"category": "feed", "name": "Layer Mash", "amount": "25.00"},
+        json={"category": "crates", "name": "New crates", "amount": "25.00"},
         headers=abena_headers,
     )
     assert r_exp.status_code == 201
@@ -330,7 +330,7 @@ def test_soft_delete_staff_preserves_all_historical_data(client, admin_headers):
     assert len(events_list) == 2
     assert all(ev["user_name"] == "Abena Mensah" for ev in events_list)
 
-    expenses_list = client.get(f"/expenses?user_id={abena_id}", headers=admin_headers).json()
+    expenses_list = client.get(f"/expenses?user_id={abena_id}", headers=admin_headers).json()["items"]
     assert len(expenses_list) == 1
     assert expenses_list[0]["created_by_name"] == "Abena Mensah"
     assert float(expenses_list[0]["amount"]) == 25.00
@@ -935,8 +935,8 @@ def test_crates_and_borrowed_expenses_lifecycle_and_cash_flow(client, admin_head
     assert len(ps1["borrowed_expenses"]) == 1
     assert ps1["borrowed_expenses"][0]["paid"] is False
 
-    # 4. Admin marks Borrowed Expense as PAID in Summary
-    pay_res = client.post(f"/expenses/{borrowed_id}/pay", headers=admin_headers)
+    # 4. Admin marks Borrowed Expense as PAID in Summary; money leaves on the day of payment
+    pay_res = client.post(f"/expenses/{borrowed_id}/pay", json={"payment_date": d}, headers=admin_headers)
     assert pay_res.status_code == 200
     assert pay_res.json()["paid"] is True
 
@@ -1133,8 +1133,9 @@ def test_manual_day_adjustments_propagate_across_all_systems(client, admin_heade
     """Verifies that manually editing a particular day's Received Eggs, Sold Eggs, and Expenses
     propagates across Daily Book, subsequent days' opening/closing stock, Period Summary,
     Money We Have, Reports, Negative Stock Guard, Audit Log, and cleanly reverts on reset."""
-    from app.models import AuditLog
     from sqlalchemy import select
+
+    from app.models import AuditLog
 
     d1 = "2026-12-01"
     d2 = "2026-12-02"

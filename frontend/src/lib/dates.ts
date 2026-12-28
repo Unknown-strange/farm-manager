@@ -11,7 +11,7 @@ export const todayString = (): string => {
 
 /** Format a YYYY-MM-DD string for display e.g. "Mon, 3 Nov 2026" */
 export const formatDate = (dateStr: string): string => {
-  const date = new Date(`${dateStr}T00:00:00`)
+  const date = new Date(`${dateStr}T00:00:00Z`)
   return date.toLocaleDateString('en-GH', {
     weekday: 'short',
     day: 'numeric',
@@ -21,22 +21,15 @@ export const formatDate = (dateStr: string): string => {
   })
 }
 
-/** Format an ISO datetime string to local time e.g. "3:42 PM" */
-export const formatTime = (isoString: string): string =>
-  new Date(isoString).toLocaleTimeString('en-GH', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: TIMEZONE,
-  })
 
-/** Returns true if the current local hour is >= 20 (8 PM) */
-export const isPastEightPM = (): boolean => {
-  const hour = parseInt(
-    new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: TIMEZONE }).format(
-      new Date(),
-    ),
-  )
-  return hour >= 20
+export type DatePreset = 'all' | 'today' | 'week' | 'month'
+
+/** The first and last day of a preset, both included. Weeks start on Monday. */
+export const presetRange = (preset: DatePreset, today: string): { from?: string; to?: string } => {
+  if (preset === 'all') return {}
+  if (preset === 'today') return { from: today, to: today }
+  if (preset === 'month') return { from: `${today.slice(0, 8)}01`, to: today }
+  const day = new Date(`${today}T00:00:00Z`)
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7))
+  return { from: day.toISOString().slice(0, 10), to: today }
 }
-

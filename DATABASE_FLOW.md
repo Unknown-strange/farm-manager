@@ -230,17 +230,19 @@ Rules the API enforces (not the database): permissions, ownership scoping, same-
 undo window, negative stock, locked days.
 
 ## 7. Day closing flow
-1. Admin opens End of Day for a date, the API computes `closing_eggs`.
-2. Admin enters `counted_eggs`, the API returns the difference.
+1. Admin opens Today and picks a date, the API computes `closing_eggs`.
+2. Admin enters `counted_eggs`, `counted_physical` and `counted_ecash`, and sees the difference.
 3. On confirm: upsert `daily_closings` with `closing_eggs`, `counted_eggs`, `locked = true`, `closed_by`, `closed_at`.
 4. While `locked`, the API rejects any event or expense create, edit or void for that `business_date` (409).
-5. Unlocking is an admin-only action and is audited.
+5. Money differences become `cash_movements` corrections; unlocking voids them.
+6. Unlocking is an admin-only action and is audited.
 
 ## 8. Migrations (Alembic)
 ```bash
 alembic revision --autogenerate -m "create core tables"
 alembic upgrade head
 ```
+Later tables: `debt_payments`, `expense_categories`, `cash_movements`, `feed_usage` (008).
 Migration order: users -> settings -> daily_closings -> egg_events -> expenses -> audit_log.
 Never edit an applied migration. Add a new one.
 

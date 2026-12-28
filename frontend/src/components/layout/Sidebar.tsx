@@ -1,57 +1,9 @@
-import { type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import {
-  Home,
-  ShoppingCart,
-  Package,
-  EggOff,
-  Receipt,
-  ClipboardList,
-  LayoutDashboard,
-  List,
-  DollarSign,
-  History,
-  Moon,
-  BookOpen,
-  Users,
-  Settings,
-  LogOut,
-  X,
-} from 'lucide-react'
+import { LogOut, X } from 'lucide-react'
 import { useAuth } from '@/auth/AuthContext'
 import { useCan } from '@/auth/useCan'
 import { useMobileMenu } from './AppShell'
-
-export interface NavItem {
-  label: string
-  to: string
-  icon: ReactNode
-  permission?: string
-}
-
-// From Home to My Entries: shown in the Top Nav Bar for Admin, and in the Sidebar for normal users
-export const WORKER_NAV_ITEMS: NavItem[] = [
-  { label: 'Home', to: '/home', icon: <Home size={18} />, permission: 'events:create' },
-  { label: 'Record Sale', to: '/sale', icon: <ShoppingCart size={18} />, permission: 'events:create' },
-  { label: 'Eggs Received', to: '/received', icon: <Package size={18} />, permission: 'events:create' },
-  { label: 'Cracked Eggs', to: '/cracked', icon: <EggOff size={18} />, permission: 'events:create' },
-  { label: 'Add Expense', to: '/expense', icon: <Receipt size={18} />, permission: 'expenses:create' },
-  { label: 'My Entries', to: '/my-entries', icon: <ClipboardList size={18} />, permission: 'events:read_own' },
-]
-
-// Admin Suite items: shown in the Sidebar for Admin
-export const ADMIN_SIDEBAR_NAV_ITEMS: NavItem[] = [
-  { label: 'Dashboard', to: '/dashboard', icon: <LayoutDashboard size={18} />, permission: 'summary:read_all' },
-  { label: 'Manual Entry', to: '/manual-entry', icon: <BookOpen size={18} />, permission: 'closings:manage' },
-  { label: 'Entries', to: '/entries', icon: <List size={18} />, permission: 'events:read_all' },
-  { label: 'Expenses', to: '/expenses', icon: <DollarSign size={18} />, permission: 'expenses:read' },
-  { label: 'History', to: '/history', icon: <History size={18} />, permission: 'reports:read' },
-  { label: 'Summary', to: '/end-of-day', icon: <Moon size={18} />, permission: 'closings:manage' },
-  { label: 'Users', to: '/users', icon: <Users size={18} />, permission: 'users:manage' },
-  { label: 'Settings', to: '/settings', icon: <Settings size={18} /> },
-]
-
-export const NAV_ITEMS: NavItem[] = [...WORKER_NAV_ITEMS, ...ADMIN_SIDEBAR_NAV_ITEMS]
+import { ADMIN_NAV_ITEMS, staffNavItems } from './navItems'
 
 export function Sidebar() {
   const { user, logout } = useAuth()
@@ -67,11 +19,8 @@ export function Sidebar() {
 
   const isAdmin = user?.role === 'admin'
 
-  // For Admin: Sidebar only displays ADMIN_SIDEBAR_NAV_ITEMS (Home -> My Entries are in TopBar).
-  // For normal users (staff): Sidebar displays all permitted items the way it always did.
-  const sidebarItems = isAdmin
-    ? ADMIN_SIDEBAR_NAV_ITEMS.filter((item) => !item.permission || can(item.permission))
-    : NAV_ITEMS.filter((item) => !item.permission || can(item.permission))
+  // The admin's daily work links are in the top bar
+  const sidebarItems = isAdmin ? ADMIN_NAV_ITEMS.filter((item) => can(item.permission)) : staffNavItems(can)
 
   return (
     <>
@@ -106,7 +55,7 @@ export function Sidebar() {
                 isAdmin ? 'bg-brand-tint text-brand' : 'bg-intake-bg text-intake'
               }`}
             >
-              {isAdmin ? 'Admin Suite' : 'Worker Station'}
+              {isAdmin ? 'Admin' : 'Staff'}
             </span>
           </div>
 
@@ -126,6 +75,7 @@ export function Sidebar() {
             <NavLink
               key={item.to}
               to={item.to}
+              end={!isAdmin}
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) =>
                 `flex items-center gap-3 h-11 lg:h-10 px-3 rounded text-sm font-medium transition-colors duration-100 ${

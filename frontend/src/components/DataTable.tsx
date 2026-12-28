@@ -22,18 +22,20 @@ export function DataTable<T>({
   columns,
   data,
   isLoading,
-  emptyMessage = 'No data found.',
+  emptyMessage = 'None',
   rowClassName,
   keyFn,
 }: DataTableProps<T>) {
   return (
     <div className="card overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse">
-          <thead>
-            <tr>
+      <div className="table-box overflow-x-auto">
+        {/* In a narrow space each row becomes a small card (see .stack-table); roles keep it a table for screen readers */}
+        <table role="table" className="stack-table w-full border-collapse">
+          <thead role="rowgroup">
+            <tr role="row">
               {columns.map((col) => (
                 <th
+                  role="columnheader"
                   key={col.key}
                   className={`th ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'} ${col.className ?? ''}`}
                 >
@@ -42,7 +44,7 @@ export function DataTable<T>({
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {isLoading ? (
               <tr>
                 <td colSpan={columns.length} className="td text-center py-12">
@@ -58,12 +60,15 @@ export function DataTable<T>({
             ) : (
               data.map((row) => (
                 <tr
+                  role="row"
                   key={keyFn(row)}
                   className={`hover:bg-[#FCFBF8] transition-colors ${rowClassName?.(row) ?? ''}`}
                 >
                   {columns.map((col) => (
                     <td
+                      role="cell"
                       key={col.key}
+                      data-label={col.header}
                       className={`td tabular-nums ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : ''} ${col.className ?? ''}`}
                     >
                       {col.render(row)}

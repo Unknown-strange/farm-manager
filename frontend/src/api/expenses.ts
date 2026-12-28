@@ -1,85 +1,91 @@
-import { apiClient } from './client'
+import { apiClient, downloadCsv } from './client'
+import type { PaymentMethod } from './cashbook'
 import type { DebtPayment, PaymentPayload } from './events'
 
-export type ExpenseCategory = 'feed' | 'crates' | 'other' | 'borrowed'
+export interface ExpenseCategory {
+  slug: string
+  name: string
+  is_active: boolean
+}
 
 export interface Expense {
   id: number
-  category: ExpenseCategory
+  category: string
   name: string
   quantity?: string | null
+  feed_kg?: string | number | null
   amount: string | number
-  is_borrowed?: boolean
-  paid?: boolean
+  is_borrowed: boolean
+  paid: boolean
+  payment_method: PaymentMethod
   amount_paid?: string | number | null
   amount_remaining?: string | number | null
   payment_status?: 'paid' | 'partial' | 'unpaid' | null
-  paid_by?: number | null
-  paid_at?: string | null
   business_date: string
-  created_by: number
   created_by_name?: string | null
-  voided: boolean
-  voided_by?: number | null
-  voided_at?: string | null
-  created_at: string
-  payments?: DebtPayment[]
+  payments: DebtPayment[]
 }
 
-export interface CreateExpensePayload {
-  category: ExpenseCategory
+export interface ExpensePage {
+  items: Expense[]
+  count: number
+  total: string | number
+  paid: string | number
+  unpaid: string | number
+  by_category: Record<string, string | number>
+}
+
+export interface ExpensePayload {
+  category: string
   name?: string
   quantity?: string
+  feed_kg?: number
   amount: number
+  payment_method: PaymentMethod
   is_borrowed?: boolean
   business_date?: string
 }
 
 export interface CreateExpenseResponse {
   id: number
-  created_at: string
   undo_until: string
 }
 
-export interface UpdateExpensePayload {
-  category?: ExpenseCategory
-  name?: string
-  quantity?: string
-  amount?: number
-  is_borrowed?: boolean
-}
-
-export interface GetExpensesParams {
-  date?: string
-  category?: ExpenseCategory | ''
-  user_id?: number
+export interface ExpenseFilters {
+  from?: string
+  to?: string
+  category?: string
+  status?: 'paid' | 'unpaid'
 }
 
 export const expensesApi = {
-  getExpenses: (params?: GetExpensesParams) => {
-    const query: Record<string, string | number> = {}
-    if (params?.date) query.date = params.date
-    if (params?.category) query.category = params.category
-    if (params?.user_id) query.user_id = params.user_id
-    return apiClient.get<Expense[]>('/expenses', { params: query }).then((r) => r.data)
-  },
+  list: (params: ExpenseFilters & { offset: number; limit: number }) =>
+    apiClient.get<ExpensePage>('/expenses', { params }).then((r) => r.data),
 
-  createExpense: (payload: CreateExpensePayload) =>
+  exportCsv: (params: ExpenseFilters) => downloadCsv('/expenses/export', params, 'expenses.csv'),
+
+  create: (payload: ExpensePayload) =>
     apiClient.post<CreateExpenseResponse>('/expenses', payload).then((r) => r.data),
 
-  undoExpense: (id: number) =>
-    apiClient.post<{ status: string; id: number }>(`/expenses/${id}/undo`).then((r) => r.data),
-
-  updateExpense: (id: number, payload: UpdateExpensePayload) =>
+  update: (id: number, payload: Partial<ExpensePayload>) =>
     apiClient.patch<Expense>(`/expenses/${id}`, payload).then((r) => r.data),
 
-  voidExpense: (id: number) =>
-    apiClient.post<Expense>(`/expenses/${id}/void`).then((r) => r.data),
+  undo: (id: number) => apiClient.post(`/expenses/${id}/undo`).then((r) => r.data),
 
-  markPaid: (id: number, payload?: PaymentPayload) =>
-    apiClient.post<Expense>(`/expenses/${id}/pay`, payload || {}).then((r) => r.data),
+  voidExpense: (id: number) => apiClient.post<Expense>(`/expenses/${id}/void`).then((r) => r.data),
 
-  markUnpaid: (id: number) =>
-    apiClient.post<Expense>(`/expenses/${id}/unpay`).then((r) => r.data),
+  pay: (id: number, payload: PaymentPayload) =>
+    apiClient.post<Expense>(`/expenses/${id}/pay`, payload).then((r) => r.data),
+
+  unpay: (id: number) => apiClient.post<Expense>(`/expenses/${id}/unpay`).then((r) => r.data),
+
+  categories: () => apiClient.get<ExpenseCategory[]>('/expense-categories').then((r) => r.data),
+
+  addCategory: (name: string) =>
+    apiClient.post<ExpenseCategory>('/expense-categories', { name }).then((r) => r.data),
+
+  setCategoryActive: (slug: string, is_active: boolean) =>
+    apiClient
+      .patch<ExpenseCategory>(`/expense-categories/${encodeURIComponent(slug)}`, { is_active })
+      .then((r) => r.data),
 }
-

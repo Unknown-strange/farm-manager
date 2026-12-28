@@ -72,7 +72,8 @@
     @apply h-[44px] bg-card border border-border rounded text-body-default text-ink px-[14px]
            w-full outline-none transition-all duration-150
            focus:border-brand focus:border-[1.5px] focus:shadow-input
-           placeholder:text-muted;
+           placeholder:text-muted
+           disabled:bg-canvas disabled:text-muted disabled:opacity-100 disabled:cursor-not-allowed;
   }
 
   /* Table header cell */
@@ -107,5 +108,69 @@
   .badge-neutral {
     @apply bg-[#F5F2EB] border border-border text-muted text-xs font-medium
            px-2 py-0.5 rounded-full;
+  }
+
+  /* Summary cards: two side by side on a phone, the odd one out full width */
+  .stat-grid {
+    @apply grid grid-cols-2 gap-3 sm:gap-4;
+  }
+
+  @media (max-width: 639px) {
+    .stat-grid > :last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* Tables: when there is no room for the columns, each row is a card with the column name above each value */
+  .table-box {
+    container-type: inline-size;
+  }
+  @container (max-width: 859px) {
+    .stack-table,
+    .stack-table tbody {
+      display: block;
+    }
+    .stack-table thead {
+      @apply sr-only;
+    }
+    .stack-table tr {
+      @apply grid grid-cols-4 gap-x-4 gap-y-2.5 p-4 border-b border-border;
+    }
+    .stack-table tr:last-child {
+      border-bottom: 0;
+    }
+    .stack-table .td {
+      @apply block h-auto p-0 border-0 text-left min-w-0 whitespace-normal;
+      overflow-wrap: anywhere;
+    }
+    .stack-table .td::before {
+      content: attr(data-label);
+      @apply block text-helper-xs text-muted;
+    }
+    .stack-table .td:empty,
+    .stack-table .td[data-label='']:not(:has(button)) {
+      display: none;
+    }
+    .stack-table .td[colspan],
+    .stack-table .td[data-label=''] {
+      grid-column: 1 / -1;
+    }
+    .stack-table .td[colspan] {
+      @apply text-center py-6;
+    }
+  }
+  @container (max-width: 599px) {
+    .stack-table tr {
+      @apply grid-cols-2;
+    }
+  }
+}
+
+/* iPhones zoom into the page when a box with smaller text is tapped */
+@media (max-width: 639px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }

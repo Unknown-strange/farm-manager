@@ -6,28 +6,21 @@
 
 ## ✨ Key Features
 
-### 1. Worker Station (Daily Operations)
-- **Record Sale**:
-  - Sell by **Crates** (number of crates × price per crate) or switch to **Single Eggs** (number of eggs × price per egg) — the system automatically calculates the total sale amount.
-  - Mark credit sales as **Borrowed (Not Paid Yet)** so stock is deducted immediately while revenue is tracked separately until settled.
-- **Eggs Received & Cracked Eggs**:
-  - Log daily egg harvests and breakages in crates and/or individual eggs with live stock validation (prevents negative stock).
-- **Add Expense**:
-  - Record **Feed** or **Other** farm expenses with a 10-minute self-service undo window for staff while preserving financial privacy.
-- **My Entries & Offline Outbox**:
-  - View personal daily totals (money gained, eggs received, cracked eggs) and automatically queue entries offline if internet connectivity drops, syncing with idempotency keys when back online.
+### 1. Daily work (staff menu, and the admin's top bar)
+- **Record Sale**: by crates or single eggs, paid with Physical or E-cash, or not paid yet (goes under Debtors).
+- **Add Eggs** and **Cracked Eggs**.
+- **Add Expense**: any category, with a short undo window for staff.
+- **Give Feed**: in bags (50 kg) and kilograms.
+- These pages show only the form. Staff see their totals and records on **Home**: their sales, eggs, expenses and the feed left. They never see what feed cost, and the date on every form is greyed out for them: only the admin can change it.
 
-### 2. Admin Suite (Management & Accounting)
-- **Split Navigation for Admins**:
-  - Quick-action worker links (**Home** → **My Entries**) live in the top navigation bar for admins, while management tools (**Dashboard** → **Settings**) live in the sidebar.
-- **Dashboard & Daily Book**:
-  - Real-time paper-book flow (`Opening + Gotten − Cracked − Sold = Closing`), revenue vs. expenses, net margin, and per-worker sales breakdowns.
-- **Summary (Day / Week / Month / Year / Custom)**:
-  - Top-level cards showing **Total Amount of Money Left (Present)** and **Money Left If Borrowed Is Paid**.
-  - **Borrowed Sales Management (Admin Only)**: View all unpaid borrowed/credit sales and mark them as **Paid** with one click.
-  - **End-of-Day Physical Count & Lock**: Reconcile physical egg counts against system stock and lock closed business days.
-- **Entries, Expenses & History**:
-  - Filterable daily and historical ledgers with CSV export.
+### 2. Admin pages
+- **Today**: eggs, Physical, E-cash and feed now; today's activity; a reminder from 8 PM until the day is reconciled. Staff see everything they entered that day.
+- **Reconciliation**: count eggs, Physical and E-cash, see what is short or over, and lock the day. Its records are then marked Reconciled.
+- **Egg Stock**, **Feed**, and **Expenses** (own categories, date and category filters, totals, CSV).
+- **Cash Book**: every movement of Physical and E-cash with a running balance, transfers, owner money in and out.
+- **Debtors** and **Creditors**: pay in full or in bits; money counts on the day it is paid.
+- **Records**: all records in one list, and totals for each day with CSV.
+- **Settings**: users, balances and corrections, expense categories, password.
 - **Permanent Ledger Protection (Soft-Delete Only)**:
   - Deleting or deactivating a staff account immediately revokes their system access while **permanently preserving 100% of their historical sales, egg counts, expenses, and audit logs**. All deletions across the backend (`users`, `egg_events`, `expenses`) are strictly soft deletes.
 - **Mobile-First & Responsive**:
@@ -47,7 +40,37 @@
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### Run everything with Docker (easiest)
+Needs Docker Desktop and `backend/.env` (copy it from `backend/.env.example` the first time).
+
+```bash
+docker compose up -d --build
+```
+
+Open **`http://localhost:8080`**. Use the same command again after changing the code. To stop it:
+
+```bash
+docker compose down
+```
+
+Your records stay in the `postgres_data` volume. **Never add `-v` to `down`: that deletes them.**
+The app opens only on this computer, and the database is on port `5435`.
+
+The `eggbook_healthcheck` container checks the backend and its database every 4 minutes. To see the results:
+
+```bash
+docker logs --tail 20 eggbook_healthcheck
+```
+
+To save a backup:
+
+```bash
+docker exec eggbook_db pg_dump -U user --clean --if-exists eggbook > backups/eggbook.sql
+```
+
+---
+
+### Prerequisites (running without Docker)
 - **Python** `3.11+`
 - **Node.js** `18+` and **npm**
 - **PostgreSQL** database (or SQLite for local testing)
@@ -79,14 +102,14 @@
    ```
    Example `.env` values:
    ```env
-   DATABASE_URL=postgresql://user:password@localhost:5432/eggbook
+   DATABASE_URL=postgresql://user:password@localhost:5435/eggbook
    SECRET_KEY=replace-with-a-secure-random-secret-key
    ACCESS_TOKEN_MINUTES=30
    TIMEZONE=Africa/Accra
    CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 
-   SEED_ADMIN_USERNAME=Farmadmin
-   SEED_ADMIN_PASSWORD=adminfarmsdzidzi
+   SEED_ADMIN_USERNAME=choose-a-username
+   SEED_ADMIN_PASSWORD=choose-a-strong-password
    ```
 
 5. **Run database migrations:**
@@ -201,7 +224,7 @@ Example response (`200 OK`):
 │   │   ├── auth/             # AuthContext, RequireAuth, and permission hooks
 │   │   ├── components/       # Layout (AppShell, Sidebar, TopBar) & shared UI components
 │   │   ├── lib/              # Egg/crate math, currency formatting, offline outbox queue
-│   │   └── pages/            # All 16 Worker Station & Admin Suite screens
+│   │   └── pages/            # One file per page
 │   └── tests/                # Frontend system verification tests
 └── README.md
 ```

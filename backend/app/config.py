@@ -4,28 +4,31 @@ from functools import lru_cache
 from typing import Dict, List, Set
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 from app.permissions import ALL_PERMISSIONS
+
+DEFAULT_SECRET_KEY = "change-me-to-a-secure-random-secret"
 
 
 class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://user:pass@localhost:5432/eggbook"
-    SECRET_KEY: str = "change-me-to-a-secure-random-secret"
+    SECRET_KEY: str = DEFAULT_SECRET_KEY
     ACCESS_TOKEN_MINUTES: int = 30
     TIMEZONE: str = "Africa/Accra"
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # Seed admin and staff configuration (used by scripts/seed_admin.py)
-    SEED_ADMIN_USERNAME: str = "Farmadmin"
-    SEED_ADMIN_PASSWORD: str = "adminfarmsdzidzi"
-    SEED_STAFF_USERNAME: str = "farmstaff"
-    SEED_STAFF_PASSWORD: str = "stafffarmsdzidzi"
+    # First accounts, created only when both a username and a password are provided
+    SEED_ADMIN_USERNAME: str = ""
+    SEED_ADMIN_PASSWORD: str = ""
+    SEED_STAFF_USERNAME: str = ""
+    SEED_STAFF_PASSWORD: str = ""
 
     # Role permissions (comma-separated, '*' = all)
     ADMIN_PERMISSIONS: str = "*"
     STAFF_PERMISSIONS: str = (
         "events:create,events:read_own,events:edit_own,events:void_own,"
-        "expenses:create,expenses:undo_own,summary:read_own"
+        "expenses:create,expenses:undo_own,summary:read_own,feed:give"
     )
 
     STAFF_EXPENSE_UNDO_MINUTES: int = 10
@@ -56,6 +59,13 @@ class Settings(BaseSettings):
             "admin": parse(self.ADMIN_PERMISSIONS),
             "staff": parse(self.STAFF_PERMISSIONS),
         }
+
+    def validate_secret_key(self) -> None:
+        """Anyone can forge logins when the published default key is used, so only allow it on this machine."""
+        url = make_url(self.DATABASE_URL)
+        is_local = url.drivername.startswith("sqlite") or url.host in ("localhost", "127.0.0.1", "::1", "db")
+        if self.SECRET_KEY == DEFAULT_SECRET_KEY and not is_local:
+            raise ValueError("Set SECRET_KEY to your own long random value before running outside local development")
 
     def validate_permissions(self) -> None:
         """Ensures all configured permissions exist in canonical permissions list or is '*'."""

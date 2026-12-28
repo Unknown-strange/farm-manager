@@ -3,7 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { ChevronDown, User as UserIcon, LogOut, Menu } from 'lucide-react'
 import { useAuth } from '@/auth/AuthContext'
 import { useCan } from '@/auth/useCan'
-import { WORKER_NAV_ITEMS } from './Sidebar'
+import { WORKER_NAV_ITEMS } from './navItems'
 import { useMobileMenu } from './AppShell'
 
 interface TopBarProps {
@@ -20,9 +20,7 @@ export function TopBar({ title, right }: TopBarProps) {
   const menuRef = useRef<HTMLDivElement>(null)
 
   const isAdmin = user?.role === 'admin'
-  const topAdminItems = WORKER_NAV_ITEMS.filter(
-    (item) => !item.permission || can(item.permission),
-  )
+  const topAdminItems = WORKER_NAV_ITEMS.filter((item) => item.isAction && can(item.permission))
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -115,23 +113,24 @@ export function TopBar({ title, right }: TopBarProps) {
     )
   }
 
-  // Admin: Top Nav Bar with Home -> My Entries + Page Header Bar
+  // Admin: Top Nav Bar with daily work links + Page Header Bar
   return (
     <header className="bg-card border-b border-border flex-shrink-0 relative">
-      {/* Top Navbar Row for Admin: Home -> My Entries */}
+      {/* Top Navbar Row for Admin: daily work links */}
       <div className="px-4 sm:px-6 lg:px-8 py-2 border-b border-border/70 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {hamburgerButton}
           <nav
-            className="flex items-center gap-1 overflow-x-auto py-0.5 flex-1"
-            aria-label="Admin station quick navigation"
+            className="flex items-center gap-0 sm:gap-1 overflow-x-auto py-0.5 flex-1"
+            aria-label="Daily work"
           >
             {topAdminItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
+                end
                 className={({ isActive }) =>
-                  `inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-md text-xs font-semibold whitespace-nowrap transition-colors duration-100 flex-shrink-0 ${
+                  `inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 h-12 sm:h-9 w-[20%] sm:w-auto max-w-16 sm:max-w-none sm:px-3 rounded-md text-[8px] min-[360px]:text-[9px] sm:text-xs leading-none sm:leading-normal text-center font-semibold sm:whitespace-nowrap transition-colors duration-100 flex-shrink-0 ${
                     isActive
                       ? 'bg-brand-tint text-brand'
                       : 'text-muted hover:bg-canvas hover:text-ink'

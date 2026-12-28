@@ -83,7 +83,7 @@ def test_staff_cannot_read_expenses(client, staff_headers):
     # Staff can create expense
     create_res = client.post(
         "/expenses",
-        json={"category": "feed", "name": "Feed", "amount": 150.00},
+        json={"category": "crates", "name": "Crates", "amount": 150.00},
         headers=staff_headers,
     )
     assert create_res.status_code == 201
@@ -105,7 +105,7 @@ def test_admin_can_read_expenses(client, admin_headers, staff_headers):
     # Admin reads expenses list
     res = client.get("/expenses", headers=admin_headers)
     assert res.status_code == 200
-    items = res.json()
+    items = res.json()["items"]
     assert len(items) >= 1
     assert items[0]["name"] == "Disinfectant"
 
@@ -197,7 +197,7 @@ def test_granular_staff_permissions_and_daily_ledger_attribution(client, admin_h
     # Also check CSV export
     csv_res = client.get("/reports/export", headers=admin_headers)
     assert csv_res.status_code == 200
-    assert "Logged By Staff" in csv_res.text
+    assert "Recorded By" in csv_res.text
     assert "Esi Seller" in csv_res.text
 
     # 5. Admin grants events:create to Kofi Auditor via update_user
