@@ -26,7 +26,7 @@ export function DateFilter({
 }: {
   value: DateRange
   onChange: (range: DateRange) => void
-  initial?: DatePreset
+  initial?: Mode
 }) {
   const [mode, setMode] = useState<Mode>(initial)
   const today = todayString()

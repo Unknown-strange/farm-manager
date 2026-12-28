@@ -62,8 +62,8 @@ export default function App() {
                         <Route path="reconciliation" element={allow('closings:manage', <Reconciliation />)} />
                         <Route path="debtors" element={allow('closings:manage', <Debtors side="debtor" />)} />
                         <Route path="debtors/creditors" element={allow('closings:manage', <Debtors side="creditor" />)} />
-                        <Route path="records" element={allow('events:read_all', <Records />)} />
-                        <Route path="records/totals" element={allow('reports:read', <Records totals />)} />
+                        <Route path="records" element={allow('events:read_all,reports:read', <Records key="daily" />)} />
+                        <Route path="records/entries" element={allow('events:read_all', <Records key="entries" entries />)} />
                         <Route path="settings/:tab?" element={<Settings />} />
                         {Object.entries(REDIRECTS).map(([from, to]) => (
                           <Route key={from} path={from} element={<Navigate to={to} replace />} />

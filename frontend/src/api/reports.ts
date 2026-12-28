@@ -10,6 +10,7 @@ export interface ReportRow {
   revenue: string | number
   total_expenses: string | number
   net_margin: string | number
+  logged_by: string[]
 }
 
 type Range = { from?: string; to?: string }

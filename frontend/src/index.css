@@ -125,6 +125,23 @@
   .table-box {
     container-type: inline-size;
   }
+  .stack-table .th,
+  .stack-table .td {
+    @apply px-2 border border-border-strong;
+  }
+  /* The card around the table already draws the outside edge */
+  .stack-table .th {
+    border-top: 0;
+  }
+  .stack-table tr > :first-child {
+    border-left: 0;
+  }
+  .stack-table tr > :last-child {
+    border-right: 0;
+  }
+  .stack-table tbody tr:last-child > .td {
+    border-bottom: 0;
+  }
   @container (max-width: 859px) {
     .stack-table,
     .stack-table tbody {
@@ -134,13 +151,15 @@
       @apply sr-only;
     }
     .stack-table tr {
-      @apply grid grid-cols-4 gap-x-4 gap-y-2.5 p-4 border-b border-border;
+      @apply grid grid-cols-4 gap-px overflow-hidden border-b-4 border-border-strong;
     }
     .stack-table tr:last-child {
       border-bottom: 0;
     }
-    .stack-table .td {
-      @apply block h-auto p-0 border-0 text-left min-w-0 whitespace-normal;
+    .stack-table tr > .td {
+      @apply block h-auto px-3 py-2 text-left min-w-0 whitespace-normal;
+      border: 0;
+      box-shadow: 0 0 0 1px theme('colors.border-strong');
       overflow-wrap: anywhere;
     }
     .stack-table .td::before {

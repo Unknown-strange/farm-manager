@@ -85,8 +85,8 @@ Token storage: keep it in memory plus sessionStorage for refresh survival, or us
 | /expenses/add | Add Expense (`?category=feed` to buy feed) | expenses:create |
 | /cash-book | Cash Book | closings:manage |
 | /debtors, /debtors/creditors | Debtors, Creditors | closings:manage |
-| /records | Records | events:read_all |
-| /records/totals | Totals for each day | reports:read |
+| /records | Daily record, chart, CSV | reports:read |
+| /records/entries | Every entry, with totals | events:read_all |
 | /settings/:tab | Settings | password for all; other tabs by permission |
 
 Old addresses redirect (`REDIRECTS` in `components/layout/navItems.tsx`).

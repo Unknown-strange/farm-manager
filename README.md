@@ -19,7 +19,7 @@
 - **Egg Stock**, **Feed**, and **Expenses** (own categories, date and category filters, totals, CSV).
 - **Cash Book**: every movement of Physical and E-cash with a running balance, transfers, owner money in and out.
 - **Debtors** and **Creditors**: pay in full or in bits; money counts on the day it is paid.
-- **Records**: all records in one list, and totals for each day with CSV.
+- **Records**: the daily record (opening, gotten, cracked, sold, closing, revenue, expenses, net cash) with a chart and CSV, and every entry in one list.
 - **Settings**: users, balances and corrections, expense categories, password.
 - **Permanent Ledger Protection (Soft-Delete Only)**:
   - Deleting or deactivating a staff account immediately revokes their system access while **permanently preserving 100% of their historical sales, egg counts, expenses, and audit logs**. All deletions across the backend (`users`, `egg_events`, `expenses`) are strictly soft deletes.

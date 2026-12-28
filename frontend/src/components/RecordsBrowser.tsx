@@ -1,11 +1,11 @@
-import { useDeferredValue, useState, type ReactNode } from 'react'
+import { useDeferredValue, useState } from 'react'
 import type { RecordKind } from '@/api/records'
 import { RECORD_LABEL } from '@/lib/labels'
 import type { DateRange } from './DateFilter'
 import { RecordsTable } from './RecordsTable'
 
-/** The records list with its type filter and search. `children` go in front of the filters. */
-export function RecordsBrowser({ range, mine, children }: { range: DateRange; mine?: boolean; children?: ReactNode }) {
+/** The records list with its type filter and search. */
+export function RecordsBrowser({ range, mine }: { range: DateRange; mine?: boolean }) {
   const [kind, setKind] = useState<RecordKind | ''>('')
   const [search, setSearch] = useState('')
   const q = useDeferredValue(search.trim())
@@ -14,7 +14,6 @@ export function RecordsBrowser({ range, mine, children }: { range: DateRange; mi
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {children}
         <select
           aria-label="Type of record"
           value={kind}

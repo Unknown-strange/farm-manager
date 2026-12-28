@@ -45,7 +45,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { label: 'Cash Book', to: '/cash-book', icon: <BookOpen {...icon} />, permission: 'closings:manage' },
   { label: 'Reconciliation', to: '/reconciliation', icon: <ClipboardCheck {...icon} />, permission: 'closings:manage' },
   { label: 'Debtors', to: '/debtors', icon: <Users {...icon} />, permission: 'closings:manage' },
-  { label: 'Records', to: '/records', icon: <ClipboardList {...icon} />, permission: 'events:read_all' },
+  { label: 'Records', to: '/records', icon: <ClipboardList {...icon} />, permission: 'events:read_all,reports:read' },
   { label: 'Settings', to: '/settings', icon: <Settings {...icon} />, permission: '' },
 ]
 
@@ -64,8 +64,9 @@ export const REDIRECTS: Record<string, string> = {
   cracked: '/egg-stock/cracked',
   expense: '/expenses/add',
   'my-entries': '/today',
-  entries: '/records',
-  history: '/records/totals',
+  entries: '/records/entries',
+  history: '/records',
+  'records/totals': '/records',
   'manual-entry': '/settings/balances',
   'beginning-entry': '/settings/balances',
   users: '/settings/users',

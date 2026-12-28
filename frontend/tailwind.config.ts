@@ -12,6 +12,7 @@ export default {
         canvas: '#FAF8F3',      // page / workspace background
         card: '#FFFFFF',        // card surface
         border: '#E4DFD3',      // structural borders
+        'border-strong': '#CFC7B5', // lines inside tables
         ink: '#1F1D1A',         // primary text
         muted: '#777777',       // secondary / helper text
         // --- Semantic Colors ---
